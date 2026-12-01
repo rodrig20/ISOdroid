@@ -14,12 +14,17 @@ USB_SERIAL=$4
 
 gadget_locate || exit 1
 
-# Quiesce Android USB HAL so it does not re-bind mid-setup (main EBUSY source).
+# Remember the current mode so disable can restore it.
+usb_config_capture
+
+# Quiesce the USB HAL and wait for its async handler (main EBUSY source).
 setprop sys.usb.config none 2>/dev/null || true
-OLD_STATE=$(udc_state)
+poll_until_success 20 hal_settled || true
+# The controller is free now: prefer sys.usb.controller over the old binding.
+detect_udc_name
 if ! gadget_is_unbound; then
     unbind_gadget
-    poll_until_success 5 udc_state_changed_from "$OLD_STATE" || true
+    poll_until_success 20 udc_free || true
 fi
 
 # Remove only our mass_storage link (keep adb/ffs links intact).
@@ -83,7 +88,11 @@ while [ $i -lt "$MAX_DEVICES" ]; do
     i=$((i + 1))
 done
 
-ln -s "$FUNC_PATH" "$CONFIG_PATH/$FUNC_NAME" 2>/dev/null || true
+# Link into the config under a free name (never reuse HAL/other-app links).
+if ! ensure_our_link; then
+    echo "Error: Could not link mass_storage into the USB config"
+    exit 1
+fi
 
 # Drop stale LUNs beyond the new limit; only empty ones are removed and the bare lun dir is never touched.
 i=$MAX_DEVICES
