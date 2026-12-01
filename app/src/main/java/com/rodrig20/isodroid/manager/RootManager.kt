@@ -479,7 +479,10 @@ class RootManager(context: Context) {
                 "echo cfg=\$( [ -d /sys/kernel/config/usb_gadget ] && echo /sys/kernel/config" +
                         " || { [ -d /config/usb_gadget ] && echo /config || echo none; } )" +
                         " udc=\$(ls -1 /sys/class/udc 2>/dev/null | tr '\\n' ',')" +
-                        " state=\$(cat /sys/class/udc/*/state 2>/dev/null | tr '\\n' ',')"
+                        " state=\$(cat /sys/class/udc/*/state 2>/dev/null | tr '\\n' ',')" +
+                        " usbcfg=\$(getprop sys.usb.config 2>/dev/null)" +
+                        " usbstate=\$(getprop sys.usb.state 2>/dev/null)" +
+                        " ffs=\$(getprop sys.usb.ffs.ready 2>/dev/null)"
             )
         ).trim()
         return out.ifEmpty { "unknown" }

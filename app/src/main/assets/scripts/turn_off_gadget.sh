@@ -10,9 +10,8 @@ for f in "$FUNC_PATH"/lun*/file; do
     fi
 done
 
-OLD_STATE=$(udc_state)
 unbind_gadget
-poll_until_success 5 udc_state_changed_from "$OLD_STATE" || true
+poll_until_success 20 udc_free || true
 
 # Remove only our mass_storage link (keep adb/ffs links).
 for l in "$CONFIG_PATH"/*; do
@@ -34,6 +33,6 @@ if [ -d "$CONFIG_ROOT/usb_gadget/g2" ]; then
     rmdir "$CONFIG_ROOT/usb_gadget/g2/functions" "$CONFIG_ROOT/usb_gadget/g2/configs/b.1" "$CONFIG_ROOT/usb_gadget/g2/configs" "$CONFIG_ROOT/usb_gadget/g2/strings/0x409" "$CONFIG_ROOT/usb_gadget/g2/strings" "$CONFIG_ROOT/usb_gadget/g2" 2>/dev/null || true
 fi
 
-# Hand the controller back to Android's USB HAL.
-setprop sys.usb.config mtp,adb 2>/dev/null || true
+# Hand the controller back to Android's USB HAL in the mode the user had.
+usb_config_restore
 echo "Success"
