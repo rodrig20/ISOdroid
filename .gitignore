@@ -14,6 +14,8 @@
 .cxx
 local.properties
 
+debug.keystore
+
 *.jks
 
 # Kotlin build daemon state
