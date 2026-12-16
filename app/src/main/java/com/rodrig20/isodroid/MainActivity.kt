@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,18 +19,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -72,8 +83,10 @@ import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.models.DiskItem
 import com.rodrig20.isodroid.network.SmbConfig
 import com.rodrig20.isodroid.network.SmbImageSharing
-import com.rodrig20.isodroid.network.isImageShared
-import com.rodrig20.isodroid.network.smbImagePath
+import com.rodrig20.isodroid.network.SmbManager
+import com.rodrig20.isodroid.network.isSharePresent
+import com.rodrig20.isodroid.network.smbSharePath
+import com.rodrig20.isodroid.network.smbShareType
 import com.rodrig20.isodroid.ui.theme.ISOdroidTheme
 import com.rodrig20.isodroid.util.IsoLog
 import com.rodrig20.isodroid.utils.getDisplayName
@@ -358,7 +371,11 @@ fun HomeScreen(
     // Network (SMB) sharing: which images are shared, and a lock while the server applies a change.
     val imageSharing = remember { SmbImageSharing(context, rootManager) }
     val smbConfig by imageSharing.configFlow.collectAsState(initial = SmbConfig())
+    val smbManager = remember { SmbManager(context, rootManager) }
     var smbBusy by remember { mutableStateOf(false) }
+    var smbRunning by remember { mutableStateOf(false) }
+    var smbAddresses by remember { mutableStateOf(emptyList<String>()) }
+    val isGadgetEnabled by rootManager.isAppEnabledFlow.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
     // Disk item whose FAT32 creation failed for being too small: offer
     // fallback formats (null = no dialog).
@@ -370,6 +387,14 @@ fun HomeScreen(
     // Checked inside the dialog: also delete the file from storage.
     var deleteFileToo by remember(itemPendingRemove) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(smbBusy, smbConfig.shares) {
+        smbRunning = smbManager.isRunning()
+        smbAddresses = if (smbRunning) smbManager.localAddresses() else emptyList()
+    }
+
+    val activeUsbCount = itemList.count { !it.network && it.isActive }
+    val activeSmbCount = smbConfig.shares.size
 
     Scaffold(
         topBar = {
@@ -390,12 +415,45 @@ fun HomeScreen(
         }
     ) { paddingValues ->
         LazyColumn(modifier = Modifier.padding(paddingValues)) {
+            item {
+                val usbColor = if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val smbColor = if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Usb, contentDescription = null, tint = usbColor, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "USB ${if (isGadgetEnabled) "active" else "inactive"} · $activeUsbCount ${if (activeUsbCount == 1) "LUN in use" else "LUNs in use"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Lan, contentDescription = null, tint = smbColor, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = buildString {
+                                append("SMB ${if (smbRunning) "running" else "stopped"} · $activeSmbCount ${if (activeSmbCount == 1) "share" else "shares"}")
+                                if (smbRunning) {
+                                    append(" · ")
+                                    append(if (smbAddresses.isEmpty()) "no IP" else smbAddresses.joinToString(", ") { "smb://${it.substringBefore(" (")}" })
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             item { SectionHeader("Disk images") }
             if (itemList.isEmpty()) {
                 item {
                     PreferenceRow(
                         title = "No images yet",
-                        summary = "Tap + to add an ISO or disk image",
+                        summary = "Tap + to add an ISO, disk image, or folder",
                         enabled = false
                     )
                 }
@@ -480,23 +538,75 @@ fun HomeScreen(
                         }
                     }
                 }
-                val sharing = if (item.network) smbConfig.isImageShared(item.smbImagePath()) else item.isActive
+                val sharing = if (item.network) smbConfig.isSharePresent(item.smbSharePath(), item.smbShareType()) else item.isActive
+                val typeIcon = when {
+                    item.mode.equals("Folder", ignoreCase = true) -> Icons.Default.Folder
+                    item.mode.equals("Disk", ignoreCase = true) -> Icons.Default.Storage
+                    else -> Icons.Default.Album
+                }
+                val transportIcon = if (item.network) Icons.Default.Lan else Icons.Default.Usb
+                val iconTint = if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val transportLabel = if (item.network) "Network (SMB)" else "USB"
+                val summaryText = buildList {
+                    val displayPath = when {
+                        item.mode.equals("Disk", ignoreCase = true) -> item.imageName ?: item.path
+                        else -> item.path
+                    }
+                    displayPath?.let { fullPath ->
+                        val fileName = Uri.parse(fullPath).lastPathSegment?.split("/")?.last() ?: fullPath
+                        if (fileName.isNotBlank()) add(fileName)
+                    }
+                    if (!item.network) {
+                        item.lunId?.let { add("LUN $it") }
+                    }
+                }.joinToString(" · ")
                 PreferenceRow(
                     title = item.name.ifBlank { item.mode },
-                    summary = buildString {
-                        append(item.mode)
-                        item.path?.let { fullPath ->
-                            val fileName = Uri.parse(fullPath).lastPathSegment?.split("/")?.last() ?: fullPath
-                            append(" · $fileName")
+                    summary = summaryText.ifBlank { null },
+                    leading = {
+                        val statusIcon = when {
+                            item.cdrom -> Icons.Default.RadioButtonChecked
+                            item.effectiveReadOnly() -> Icons.Default.Lock
+                            else -> null
                         }
-                        if (item.network) {
-                            append(" · Network (SMB)")
-                        } else {
-                            append(" · USB")
-                            item.lunId?.let { append(" · LUN $it") }
-                            if (item.cdrom) append(" · CD-ROM")
+                        val statusLabel = when {
+                            item.cdrom -> "CD-ROM"
+                            item.effectiveReadOnly() -> "Read-only"
+                            else -> null
                         }
-                        if (!item.cdrom && item.effectiveReadOnly()) append(" · read-only")
+                        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = typeIcon,
+                                contentDescription = item.mode,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .align(Alignment.TopStart)
+                            )
+                            Icon(
+                                imageVector = transportIcon,
+                                contentDescription = transportLabel,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(14.dp)
+                                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                    .padding(1.dp)
+                            )
+                            if (statusIcon != null) {
+                                Icon(
+                                    imageVector = statusIcon,
+                                    contentDescription = statusLabel,
+                                    tint = iconTint,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(y = (-3).dp)
+                                        .size(14.dp)
+                                        .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                        .padding(1.dp)
+                                )
+                            }
+                        }
                     },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -549,6 +659,7 @@ fun HomeScreen(
         itemPendingRemove?.let { pending ->
             // Disk items store the folder; the image itself is fixed at
             // creation time (display renames never touch the file).
+            val isFolder = pending.mode.equals("Folder", ignoreCase = true)
             val targetFile = if (pending.mode.equals("Disk", ignoreCase = true) && pending.path != null) {
                 pending.imageName ?: "${pending.path}/${pending.name}.img"
             } else {
@@ -560,19 +671,21 @@ fun HomeScreen(
                 text = {
                     Column {
                         Text("Remove this item from the list?")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) {
-                            Checkbox(
-                                checked = deleteFileToo,
-                                onCheckedChange = { deleteFileToo = it }
-                            )
-                            Text(
-                                text = "Delete from storage",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                        if (!isFolder) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = deleteFileToo,
+                                    onCheckedChange = { deleteFileToo = it }
+                                )
+                                Text(
+                                    text = "Delete from storage",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 },
@@ -580,7 +693,7 @@ fun HomeScreen(
                     TextButton(onClick = {
                         itemPendingRemove = null
                         coroutineScope.launch {
-                            if (deleteFileToo && !targetFile.isNullOrBlank()) {
+                            if (!isFolder && deleteFileToo && !targetFile.isNullOrBlank()) {
                                 val deleted = rootManager.deleteFile(targetFile)
                                 if (!deleted.startsWith("Success")) {
                                     snackbarHostState.showSnackbar(deleted)
@@ -600,7 +713,7 @@ fun HomeScreen(
         // Per-LUN settings: read-only and CD-ROM flags.
         itemPendingConfig?.let { pending ->
             val live = itemList.find { it.id == pending.id } ?: pending
-            val liveShared = if (live.network) smbConfig.isImageShared(live.smbImagePath()) else live.isActive
+            val liveShared = if (live.network) smbConfig.isSharePresent(live.smbSharePath(), live.smbShareType()) else live.isActive
             val editable = !liveShared
             val roEffective = live.cdrom || live.effectiveReadOnly()
             // Display name draft: applied on Done. Renaming never touches
@@ -638,6 +751,7 @@ fun HomeScreen(
                         )
                         // Share method: USB mass storage or network (SMB). Then use the
                         // switch on the list to start sharing.
+                        val isFolder = live.mode.equals("Folder", ignoreCase = true)
                         Text(
                             text = "Share method",
                             style = MaterialTheme.typography.bodyLarge
@@ -651,7 +765,7 @@ fun HomeScreen(
                                     }
                                 },
                                 label = { Text("USB") },
-                                enabled = editable
+                                enabled = editable && !isFolder
                             )
                             FilterChip(
                                 selected = live.network,
@@ -662,6 +776,13 @@ fun HomeScreen(
                                 },
                                 label = { Text("Network (SMB)") },
                                 enabled = editable
+                            )
+                        }
+                        if (isFolder) {
+                            Text(
+                                text = "Folders can only be shared over the network (SMB).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Row(
@@ -693,7 +814,7 @@ fun HomeScreen(
                                 enabled = editable && !live.cdrom
                             )
                         }
-                        if (!live.network) Row(
+                        if (!live.network && !live.mode.equals("Folder", ignoreCase = true)) Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -861,7 +982,7 @@ fun AddItemDialog(
     val diskFormat by settingsRepository.diskFormatFlow.collectAsState(
         initial = SettingsRepository.DISK_FORMAT_DEFAULT
     )
-    var selectedMode by remember { mutableStateOf("ISO") } // Selected mode: ISO or Disk
+    var selectedMode by remember { mutableStateOf("ISO") } // Selected mode: ISO, Disk or Folder
     var path by remember { mutableStateOf<String?>(null) } // File or folder path
     var name by remember { mutableStateOf("") } // Display name for the item
     var diskSizeGB by remember { mutableStateOf(0.0) } // Size of the disk in GB
@@ -903,12 +1024,16 @@ fun AddItemDialog(
         }
     }
 
-    // System folder picker for Disk mode: the folder holds the created image; tree URIs only resolve on the primary volume, otherwise manual input is needed.
+    // System folder picker: used for Disk (image location) and Folder (SMB share).
+    // Tree URIs only resolve on the primary volume, otherwise manual input is needed.
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val picked = uri ?: return@rememberLauncherForActivityResult
         val resolved = getRealPathFromTreeUri(context, picked)
         if (resolved != null) {
             path = resolved
+            if (name.isBlank()) {
+                name = resolved.substringAfterLast('/').ifBlank { name }
+            }
             resolveNote = null
         } else {
             resolveNote = "Could not resolve folder, type it manually"
@@ -934,6 +1059,7 @@ fun AddItemDialog(
     val isAddButtonEnabled = when (selectedMode) {
         "ISO" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid && !isResolving
         "Disk" -> !path.isNullOrBlank() && diskSizeGB > 0 && name.isNotBlank() && isPathValid
+        "Folder" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid
         else -> name.isNotBlank()
     }
 
@@ -957,6 +1083,12 @@ fun AddItemDialog(
                         selected = selectedMode == "Disk",
                         onClick = { selectedMode = "Disk" },
                         label = { Text("Disk") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedMode == "Folder",
+                        onClick = { selectedMode = "Folder" },
+                        label = { Text("Folder") },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1091,6 +1223,52 @@ fun AddItemDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else if (selectedMode == "Folder") {
+                    Column {
+                        OutlinedTextField(
+                            value = path ?: "",
+                            onValueChange = { path = it },
+                            label = { Text("Folder Path") },
+                            placeholder = { Text("Enter full path to the folder to share") },
+                            isError = path.isNullOrBlank() || (!path.isNullOrBlank() && !isPathValid),
+                            supportingText = {
+                                if (path.isNullOrBlank()) {
+                                    Text(
+                                        text = "Folder path is required",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else if (isPathValidationLoading) {
+                                    Text(
+                                        text = "Checking path...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else if (!isPathValid) {
+                                    Text(
+                                        text = "Folder does not exist",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Folder exists",
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { pickFolder.launch(null) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Browse folders")
+                        }
+                        Text(
+                            text = "Folders are shared over the network (SMB) only.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 // Picker outcome hint (copied into app storage, errors, ...).
@@ -1111,7 +1289,8 @@ fun AddItemDialog(
                         mode = selectedMode,
                         path = path,
                         name = name,
-                        diskSizeGB = diskSizeGB
+                        diskSizeGB = diskSizeGB,
+                        network = selectedMode == "Folder"
                     )
                     onItemAction(newItem)
                 },

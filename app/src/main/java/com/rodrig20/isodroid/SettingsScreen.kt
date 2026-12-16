@@ -3,6 +3,7 @@ package com.rodrig20.isodroid
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -475,14 +476,15 @@ fun SectionHeader(text: String) {
 }
 
 /**
- * One conventional preference row: optional icon, title + summary, and an
- * optional trailing control. Tapping fires onClick when enabled.
+ * One conventional preference row: optional icon/leading content, title + summary,
+ * and an optional trailing control. Tapping fires onClick when enabled.
  */
 @Composable
 fun PreferenceRow(
     title: String,
     summary: String? = null,
     icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
@@ -495,13 +497,18 @@ fun PreferenceRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
-                modifier = Modifier.padding(end = 16.dp)
-            )
+        when {
+            leading != null -> {
+                Box(modifier = Modifier.padding(end = 16.dp)) { leading() }
+            }
+            icon != null -> {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                    modifier = Modifier.padding(end = 16.dp)
+                )
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
