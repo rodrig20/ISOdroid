@@ -2,12 +2,15 @@ package com.rodrig20.isodroid.network
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -35,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -225,8 +229,8 @@ fun SmbSettingsSection(
                         Divider()
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { pickFolder.launch(null) }) { Text("Add folder") }
                         TextButton(onClick = { showImagePicker = true }) { Text("Add image") }
+                        TextButton(onClick = { pickFolder.launch(null) }) { Text("Add folder") }
                     }
                     Text(
                         "An image can only be shared while it is not mounted over USB. " +
@@ -253,6 +257,19 @@ fun SmbSettingsSection(
                             item.imageName ?: item.path?.let { "$it/${item.name}.img" }
                         } else item.path
                         val usable = !item.isActive && !imagePath.isNullOrBlank()
+                        // Outlined card so each image reads as a tappable button.
+                        val cardShape = RoundedCornerShape(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(cardShape)
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = if (usable) 1f else 0.38f),
+                                    shape = cardShape
+                                )
+                        ) {
                         PreferenceRow(
                             title = item.name.ifEmpty { "Image" },
                             summary = if (item.isActive) "In use over USB, eject it first" else imagePath,
@@ -260,6 +277,8 @@ fun SmbSettingsSection(
                             onClick = {
                                 val path = imagePath ?: return@PreferenceRow
                                 val iso = !item.mode.equals("Disk", ignoreCase = true) || item.cdrom
+                                // Keep the home list in step: this image is now a network item.
+                                scope.launch { diskRepository.updateDiskItem(item.copy(network = true)) }
                                 saveShares(
                                     config.shares + SmbShare(
                                         name = uniqueName(item.name.ifEmpty { File(path).nameWithoutExtension }),
@@ -271,6 +290,7 @@ fun SmbSettingsSection(
                                 showImagePicker = false
                             }
                         )
+                        }
                     }
                 }
             },

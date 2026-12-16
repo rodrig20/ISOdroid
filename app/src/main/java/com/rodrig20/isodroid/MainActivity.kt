@@ -70,6 +70,10 @@ import com.rodrig20.isodroid.data.DiskItemRepository
 import com.rodrig20.isodroid.data.SettingsRepository
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.models.DiskItem
+import com.rodrig20.isodroid.network.SmbConfig
+import com.rodrig20.isodroid.network.SmbImageSharing
+import com.rodrig20.isodroid.network.isImageShared
+import com.rodrig20.isodroid.network.smbImagePath
 import com.rodrig20.isodroid.ui.theme.ISOdroidTheme
 import com.rodrig20.isodroid.util.IsoLog
 import com.rodrig20.isodroid.utils.getDisplayName
@@ -368,6 +372,10 @@ fun HomeScreen(
     val diskItemRepository = remember { DiskItemRepository(context) }
     // Observe disk items from the repository
     val itemList by diskItemRepository.diskItems.collectAsState(initial = emptyList())
+    // Network (SMB) sharing: which images are shared, and a lock while the server applies a change.
+    val imageSharing = remember { SmbImageSharing(context, rootManager) }
+    val smbConfig by imageSharing.configFlow.collectAsState(initial = SmbConfig())
+    var smbBusy by remember { mutableStateOf(false) }
     var showDialog by remember { mutableStateOf(false) }
     // Disk item whose FAT32 creation failed for being too small: offer
     // fallback formats (null = no dialog).
@@ -399,23 +407,6 @@ fun HomeScreen(
         }
     ) { paddingValues ->
         LazyColumn(modifier = Modifier.padding(paddingValues)) {
-            item { SectionHeader("USB gadget") }
-            item {
-                PreferenceRow(
-                    title = "Enable USB gadget",
-                    summary = if (isToggling) "Applying USB change..."
-                    else if (isAppEnabled) "Phone presents its LUNs to the PC"
-                    else "Turn the phone into a USB drive",
-                    enabled = rootManager.isRooted && !isToggling,
-                    trailing = {
-                        Switch(
-                            checked = isAppEnabled,
-                            onCheckedChange = onAppEnabledChange,
-                            enabled = rootManager.isRooted && !isToggling
-                        )
-                    }
-                )
-            }
             item { SectionHeader("Disk images") }
             if (itemList.isEmpty()) {
                 item {
@@ -495,6 +486,7 @@ fun HomeScreen(
                         diskItemRepository.updateDiskItem(updatedItem)
                     }
                 }
+                val sharing = if (item.network) smbConfig.isImageShared(item.smbImagePath()) else item.isActive
                 PreferenceRow(
                     title = item.name.ifBlank { item.mode },
                     summary = buildString {
@@ -503,16 +495,21 @@ fun HomeScreen(
                             val fileName = Uri.parse(fullPath).lastPathSegment?.split("/")?.last() ?: fullPath
                             append(" · $fileName")
                         }
-                        item.lunId?.let { append(" · LUN $it") }
-                        if (item.cdrom) append(" · CD-ROM")
-                        else if (item.effectiveReadOnly()) append(" · read-only")
+                        if (item.network) {
+                            append(" · Network (SMB)")
+                        } else {
+                            append(" · USB")
+                            item.lunId?.let { append(" · LUN $it") }
+                            if (item.cdrom) append(" · CD-ROM")
+                        }
+                        if (!item.cdrom && item.effectiveReadOnly()) append(" · read-only")
                     },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Per-LUN settings (display name, read-only, CD-ROM).
                             IconButton(
                                 onClick = { itemPendingConfig = item },
-                                enabled = !item.isActive
+                                enabled = !item.isActive && !sharing
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = "Edit")
                             }
@@ -520,16 +517,29 @@ fun HomeScreen(
                             // Needs no gadget (list edit, root rm); only blocked
                             IconButton(
                                 onClick = { itemPendingRemove = item },
-                                enabled = !item.isActive
+                                enabled = !item.isActive && !sharing
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = "Remove")
                             }
+                            // Only says whether the image is being shared or not;
+                            // the method (USB or network) is chosen in Edit.
                             Switch(
-                                checked = item.isActive,
-                                onCheckedChange = { onToggle(it) },
+                                checked = sharing,
+                                onCheckedChange = { on ->
+                                    if (item.network) {
+                                        coroutineScope.launch {
+                                            smbBusy = true
+                                            val error = imageSharing.setShared(item, on)
+                                            smbBusy = false
+                                            if (error != null) snackbarHostState.showSnackbar(error)
+                                        }
+                                    } else {
+                                        onToggle(on)
+                                    }
+                                },
                                 // Enabled even with the gadget off: mounting
                                 // turns the gadget on automatically.
-                                enabled = !isToggling
+                                enabled = !isToggling && !smbBusy
                             )
                         }
                     }
@@ -596,7 +606,8 @@ fun HomeScreen(
         // Per-LUN settings: read-only and CD-ROM flags.
         itemPendingConfig?.let { pending ->
             val live = itemList.find { it.id == pending.id } ?: pending
-            val editable = !live.isActive
+            val liveShared = if (live.network) smbConfig.isImageShared(live.smbImagePath()) else live.isActive
+            val editable = !liveShared
             val roEffective = live.cdrom || live.effectiveReadOnly()
             // Display name draft: applied on Done. Renaming never touches
             // the file; legacy Disk items snapshot their image path first.
@@ -631,6 +642,34 @@ fun HomeScreen(
                             readOnly = true,
                             singleLine = true
                         )
+                        // Share method: USB mass storage or network (SMB). Then use the
+                        // switch on the list to start sharing.
+                        Text(
+                            text = "Share method",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !live.network,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        diskItemRepository.updateDiskItem(live.copy(network = false))
+                                    }
+                                },
+                                label = { Text("USB") },
+                                enabled = editable
+                            )
+                            FilterChip(
+                                selected = live.network,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        diskItemRepository.updateDiskItem(live.copy(network = true))
+                                    }
+                                },
+                                label = { Text("Network (SMB)") },
+                                enabled = editable
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -660,7 +699,7 @@ fun HomeScreen(
                                 enabled = editable && !live.cdrom
                             )
                         }
-                        Row(
+                        if (!live.network) Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween

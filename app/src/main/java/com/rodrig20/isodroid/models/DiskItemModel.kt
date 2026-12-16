@@ -31,7 +31,10 @@ data class DiskItem(
     val cdrom: Boolean = false,      // CD-ROM emulation (forces read-only)
     // Fixed image file for Disk mode (folder/name.img at creation time).
     // Display renames never touch the file; null = legacy fallback.
-    val imageName: String? = null
+    val imageName: String? = null,
+    // How the item is shared: false = USB mass storage, true = network (SMB).
+    // Chosen in the edit dialog while the item is not shared.
+    val network: Boolean = false
 ) {
     /** Effective read-only flag: explicit choice, else mode default. */
     fun effectiveReadOnly(): Boolean = readOnly ?: !mode.equals("Disk", ignoreCase = true)
