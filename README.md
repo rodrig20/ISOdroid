@@ -13,17 +13,25 @@ ISOdroid is an Android app that turns your device into a bootable USB drive. Wit
 - **Manage Images**: Easily add or remove disk images from your mount list.
 - **Power Management**: Optionally disable device charging to save battery when connected to a laptop.
 - **Multiple Devices (LUNs)**: Supports multiple simulated storage devices. The maximum number of LUNs is set by the `FSG_MAX_LUNS` kernel macro.
+- **SMB**: Suppoprts folder/image sharing on the network via SMB.
 
 ## Requirements
 
 - **Device & Kernel**: Most modern AOSP kernels have ConfigFS mass storage support (`CONFIG_USB_CONFIGFS_MASS_STORAGE`) and a writable `/config/usb_gadget` or `/sys/kernel/config/usb_gadget`. It ships enabled (`=y`) in Android's Generic Kernel Image baseline.
 - **Root Access Methods**: Works with the usual root solutions such as **Magisk**, **KernelSU**, or similar.
 
+### SMB Requirements
+- SMB requires the `SAMBA` package to be installed on the device. We recommend installation via `Termux` with the command :
+```bash
+pkg install samba
+``` 
+
+
 ## How to Use
 
 1.  **Root Access**: The app needs root to manage USB gadget functionality. Make sure your device is rooted.
 2.  **Grant Permissions**: Allow root access when prompted on first launch.
-3.  **Enable USB Gadget**: Toggle "Enable USB Gadget" from the main screen.
+3.  **Define access type**: Choose between USB and Network access (SMB)
 4.  **Add an Image**: Tap the add (+) button and select a disk image (`.iso`, `.img`, etc.).
 5.  **Connect to a PC**: Plug your device into a computer, the system will detect a new USB drive with the mounted image.
 6.  **Unmount**: To remove the virtual drive, eject it directly from the app.
