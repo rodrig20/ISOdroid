@@ -5,7 +5,7 @@
     android:viewportHeight="108">
     <!-- Yellow badge, centered horizontally near the bottom -->
     <path
-        android:fillColor="#F59E0B"
+        android:fillColor="#FCEF42"
         android:pathData="M54,79 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
     <!-- P -->
     <path
