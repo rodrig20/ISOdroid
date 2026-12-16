@@ -30,6 +30,12 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Run shell/diagnostic tests
+        run: bash tests/run.sh
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 

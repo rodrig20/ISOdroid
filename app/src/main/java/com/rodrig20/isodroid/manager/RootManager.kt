@@ -20,6 +20,9 @@ import java.util.zip.CRC32
 private fun shellQuote(value: String): String =
     "'" + value.replace("'", "'\"'\"'") + "'"
 
+internal fun parseResultLine(output: String): String =
+    output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.lastOrNull() ?: ""
+
 /**
  * Root manager class that handles all operations requiring root access
  * Manages USB gadget configuration, mounting/ejecting items, and checking root status
@@ -152,8 +155,7 @@ class RootManager(context: Context) {
      * Every script prints its result ("Success..." / "Error: ..." / "true" /
      * "false" / "VALID_...") as the last non-blank line.
      */
-    fun resultLine(output: String): String =
-        output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.lastOrNull() ?: ""
+    fun resultLine(output: String): String = parseResultLine(output)
 
     /**
      * Mounts a file (ISO or disk image) to a LUN for USB mass storage
