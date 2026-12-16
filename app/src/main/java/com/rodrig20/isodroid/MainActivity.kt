@@ -241,12 +241,10 @@ fun App() {
         // Render appropriate screen based on navigation state
         // Shared snackbar state so enable/disable errors surface in the UI instead of failing silently.
         val snackbarHostState = remember { SnackbarHostState() }
-        // While a turn on/off script runs, lock the toggle with a
-        // progress bar so taps feel answered immediately.
+        // While a turn on/off script runs, block mount/eject actions.
         var isToggling by remember { mutableStateOf(false) }
 
-        // Enables the gadget and surfaces failures in the UI. Shared by the
-        // gadget switch and the auto-enable done when mounting the first item.
+        // Enables the gadget and surfaces failures in the UI.
         suspend fun enableGadget(): Boolean {
             val result = rootManager.turnOnApp()
             if (result.startsWith("Error")) {
@@ -261,56 +259,42 @@ fun App() {
             return true
         }
 
+        // Gadget follows USB shares: on when any USB item is active, off otherwise.
+        suspend fun syncGadgetWithUsbItems() {
+            val items = diskItemRepository.diskItems.first()
+            val anyUsbActive = items.any { !it.network && it.isActive }
+            if (anyUsbActive) {
+                if (!rootManager.isAppEnabledFlow.value) {
+                    IsoLog.i("auto enabling gadget (active USB item present)")
+                    enableGadget()
+                }
+            } else if (rootManager.isAppEnabledFlow.value) {
+                IsoLog.i("auto disabling gadget (no active USB items)")
+                val result = rootManager.turnOffApp()
+                if (result.startsWith("Error")) {
+                    snackbarHostState.showSnackbar(result)
+                }
+            }
+        }
+
+        // Reconcile once on load so a stale gadget state doesn't linger.
+        LaunchedEffect(isRooted, isLoading) {
+            if (!isLoading && isRooted) {
+                syncGadgetWithUsbItems()
+            }
+        }
+
         when (currentScreen) {
             is Screen.Home -> HomeScreen(
                 isAppEnabled = isAppEnabled,
                 snackbarHostState = snackbarHostState,
                 isToggling = isToggling,
-                onAppEnabledChange = { enabled ->
-                    // Handle app enable/disable actions
+                onSyncGadget = {
                     if (isToggling) return@HomeScreen
-                    IsoLog.i("user toggled gadget: enabled=$enabled")
                     isToggling = true
                     coroutineScope.launch {
                         try {
-                            if (enabled) {
-                                enableGadget()
-                            } else {
-                                val result = rootManager.turnOffApp()
-                                if (result.startsWith("Error")) {
-                                    snackbarHostState.showSnackbar(result)
-                                }
-
-                                // Eject all active disk items when disabling the app
-                                val diskItems = diskItemRepository.diskItems.first()
-                                val itemsToEject = mutableListOf<String>()
-
-                                for (item in diskItems) {
-                                    if (item.isActive && item.lunId != null) {
-                                        diskItemRepository.updateDiskItem(
-                                            item.copy(isActive = false, lunId = null)
-                                        )
-                                        itemsToEject.add(item.lunId)
-                                    }
-                                }
-
-                                for (lunId in itemsToEject) {
-                                    rootManager.ejectItem(lunId)
-                                }
-                            }
-                        } finally {
-                            isToggling = false
-                        }
-                    }
-                },
-                onEnsureGadgetEnabled = {
-                    if (isToggling) {
-                        false
-                    } else {
-                        isToggling = true
-                        try {
-                            IsoLog.i("auto enabling gadget before first mount")
-                            enableGadget()
+                            syncGadgetWithUsbItems()
                         } finally {
                             isToggling = false
                         }
@@ -354,19 +338,18 @@ fun NotRootedScreen() {
 
 /**
  * Home screen of the application
- * Displays the app enabler card and list of disk items
+ * Displays the list of disk items. USB gadget state is automatic: on when any USB item is active.
  */
 @OptIn(ExperimentalMaterial3Api::class, InternalSerializationApi::class)
 @Composable
 fun HomeScreen(
-    isAppEnabled: Boolean, // Whether the USB gadget is currently enabled
-    onAppEnabledChange: (Boolean) -> Unit, // Callback for changing the USB gadget state
+    isAppEnabled: Boolean, // Kept for preview/compat; USB state is driven by active USB items
     rootManager: RootManager, // Manager for root operations
     onNavigateToSettings: () -> Unit, // Callback for navigating to settings
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    isToggling: Boolean = false, // A turn on/off script is running
-    // Turns the gadget on when a mount needs it (false = failed).
-    onEnsureGadgetEnabled: suspend () -> Boolean = { false }
+    isToggling: Boolean = false, // A gadget on/off script is running
+    // Reconciles gadget state with active USB items.
+    onSyncGadget: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val diskItemRepository = remember { DiskItemRepository(context) }
@@ -424,11 +407,18 @@ fun HomeScreen(
                     coroutineScope.launch {
                         var updatedItem: DiskItem
                         if (newItemState) {
-                            // Mounting needs a bound gadget, so bring it up
-                            // first when it is still off.
-                            if (!isAppEnabled && !onEnsureGadgetEnabled()) {
-                                // enableGadget already reported the failure.
-                                return@launch
+                            // Ensure gadget is on before mounting a USB item.
+                            if (!rootManager.isAppEnabledFlow.value) {
+                                val enabled = rootManager.turnOnApp()
+                                if (enabled.startsWith("Error")) {
+                                    snackbarHostState.showSnackbar(enabled)
+                                    return@launch
+                                }
+                                if (enabled.contains("waiting-host")) {
+                                    snackbarHostState.showSnackbar(
+                                        "Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)"
+                                    )
+                                }
                             }
                             // Mount the item if the new state is active
                             val result = rootManager.mountItem(
@@ -442,10 +432,13 @@ fun HomeScreen(
                             if (result.startsWith("Success:")) {
                                 val lunId = result.substring("Success:".length)
                                 updatedItem = item.copy(isActive = true, lunId = lunId)
+                                diskItemRepository.updateDiskItem(updatedItem)
+                                onSyncGadget()
                             } else {
                                 snackbarHostState.showSnackbar(
                                     result.ifBlank { "Error: Could not mount item" }
                                 )
+                                onSyncGadget()
                                 return@launch
                             }
                         } else {
@@ -482,8 +475,9 @@ fun HomeScreen(
                             } else {
                                 item.copy(isActive = false, lunId = null)
                             }
+                            diskItemRepository.updateDiskItem(updatedItem)
+                            onSyncGadget()
                         }
-                        diskItemRepository.updateDiskItem(updatedItem)
                     }
                 }
                 val sharing = if (item.network) smbConfig.isImageShared(item.smbImagePath()) else item.isActive
@@ -1145,7 +1139,6 @@ fun DefaultPreview() {
     ISOdroidTheme {
         HomeScreen(
             isAppEnabled = true,
-            onAppEnabledChange = {},
             rootManager = RootManager(context),
             onNavigateToSettings = {}
         )

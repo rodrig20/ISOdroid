@@ -76,10 +76,29 @@ class RootManager(context: Context) {
      * Updates the isAppEnabled flow based on the check result
      */
     suspend fun initializeAppState() {
-        val result = runScriptAsRoot("check_gadget_status.sh")
-        // Update the app enabled state based on the command output
-        _isAppEnabled.value = result.trim().equals("true", ignoreCase = true)
-        IsoLog.i("state probe: gadget status=${result.trim()} rooted=$isRooted maxDevices=${getMaxDevices()}")
+        checkGadgetStatus()
+    }
+
+    /** Probes the live gadget state and keeps the flow honest. */
+    suspend fun checkGadgetStatus(): Boolean {
+        val result = resultLine(runScriptAsRoot("check_gadget_status.sh"))
+        val bound = result.equals("true", ignoreCase = true)
+        _isAppEnabled.value = bound
+        IsoLog.i("state probe: gadget status=$result rooted=$isRooted maxDevices=${getMaxDevices()}")
+        return bound
+    }
+
+    /**
+     * Re-binds an existing gadget if Android's USB HAL detached the UDC when a
+     * cable was plugged. Does not touch LUNs, so active items stay mounted.
+     */
+    suspend fun ensureGadgetBound(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        if (checkGadgetStatus()) return "Success"
+        val result = resultLine(runScriptAsRoot("rebind_gadget.sh"))
+        _isAppEnabled.value = result.startsWith("Success")
+        IsoLog.i("ensureGadgetBound: -> ${result.ifBlank { "Error" }}")
+        return result.ifBlank { "Error: Could not re-bind USB gadget" }
     }
 
     /**
@@ -184,6 +203,11 @@ class RootManager(context: Context) {
         }
         val cdromArg = if (cdrom) "1" else "0"
 
+        // A freshly plugged cable can make Android's HAL detach the UDC.
+        // Re-bind the existing gadget (LUNs untouched) before mounting.
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
+
         val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg)))
         IsoLog.i("mount: mode=$mode cdrom=$cdrom ro=${roArg.ifEmpty { "auto" }} -> $result")
         return result
@@ -228,6 +252,9 @@ class RootManager(context: Context) {
         if (!isRooted) return "Error: Device is not rooted"
         val cleanLunId = lunId.trim()
 
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
+
         val result = resultLine(runScriptAsRoot("eject_item.sh", listOf(cleanLunId)))
         IsoLog.i("eject: lun=$cleanLunId -> $result")
         return result
@@ -244,6 +271,9 @@ class RootManager(context: Context) {
     suspend fun forceEjectItem(lunId: String): String {
         if (!isRooted) return "Error: Device is not rooted"
         val cleanLunId = lunId.trim()
+
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
 
         val result = resultLine(runScriptAsRoot("force_eject_item.sh", listOf(cleanLunId)))
         IsoLog.i("forceEject: lun=$cleanLunId -> $result")

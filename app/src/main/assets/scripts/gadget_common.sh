@@ -56,10 +56,22 @@ detect_config_root() {
 
 # Detect the active USB controller for binding the gadget.
 detect_udc_name() {
-    # Prefer the live UDC list over the (often stale) system property.
-    UDC_NAME=$(ls -1 /sys/class/udc 2>/dev/null | head -n1 | tr -d '[:space:]')
+    # Prefer the controller already recorded on our gadget; it may be the
+    # only UDC even when the HAL later rewrites sys.usb.controller.
+    UDC_NAME=$(cat "$UDC_FILE" 2>/dev/null | tr -d '[:space:]')
+    case "$UDC_NAME" in
+        ''|none|'(none)') UDC_NAME="" ;;
+    esac
     if [ -z "$UDC_NAME" ]; then
         UDC_NAME=$(getprop sys.usb.controller 2>/dev/null | tr -d '[:space:]')
+    fi
+    if [ -z "$UDC_NAME" ]; then
+        UDC_NAME=$(ls -1 /sys/class/udc 2>/dev/null | head -n1 | tr -d '[:space:]')
+    fi
+    # Validate against the live UDC list; fall back if the recorded name is gone.
+    ALT_UDC=$(ls -1 /sys/class/udc 2>/dev/null | head -n1 | tr -d '[:space:]')
+    if [ -n "$ALT_UDC" ] && [ -n "$UDC_NAME" ] && [ ! -e "/sys/class/udc/$UDC_NAME" ]; then
+        UDC_NAME="$ALT_UDC"
     fi
 }
 
@@ -124,17 +136,27 @@ unbind_gadget() {
     fi
 }
 
+# True when our UDC node holds no controller ("none" included).
+udc_free() {
+    CUR=$(cat "$UDC_FILE" 2>/dev/null | tr -d '[:space:]')
+    [ -z "$CUR" ] || [ "$CUR" = "none" ] || [ "$CUR" = "(none)" ]
+}
+
+# True once Android's USB HAL finished the sys.usb.config=none transition.
+hal_settled() {
+    [ "$(getprop sys.usb.state 2>/dev/null | tr -d '[:space:]')" = "none" ] && udc_free
+}
+
 # Check if the gadget is currently bound to the UDC.
 gadget_is_bound() {
     if [ -z "$UDC_NAME" ]; then return 1; fi
     CUR=$(cat "$UDC_FILE" 2>/dev/null | tr -d '[:space:]')
-    [ -n "$CUR" ] && [ "$CUR" = "$UDC_NAME" ]
+    [ -n "$CUR" ] && [ "$CUR" != "none" ] && [ "$CUR" != "(none)" ] && [ "$CUR" = "$UDC_NAME" ]
 }
 
 # Check if the gadget is currently unbound.
 gadget_is_unbound() {
-    CUR=$(cat "$UDC_FILE" 2>/dev/null | tr -d '[:space:]')
-    [ -z "$CUR" ]
+    udc_free
 }
 
 # Read the raw UDC driver state.
