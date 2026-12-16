@@ -19,13 +19,30 @@ fun DiskItem.smbImagePath(): String? {
     return resolved?.takeIf { it.isNotBlank() }
 }
 
-/** ISOs and CD-ROM images are always shared read-only; otherwise follow the item's own flag. */
-fun DiskItem.smbDefaultReadOnly(): Boolean =
-    !mode.equals("Disk", ignoreCase = true) || cdrom || effectiveReadOnly()
+/** Path shared over SMB for this item (folder path or image file path). */
+fun DiskItem.smbSharePath(): String? = when {
+    mode.equals("Folder", ignoreCase = true) -> path?.takeIf { it.isNotBlank() }
+    else -> smbImagePath()
+}
+
+/** SMB share type for this item. */
+fun DiskItem.smbShareType(): String =
+    if (mode.equals("Folder", ignoreCase = true)) SmbShare.TYPE_FOLDER else SmbShare.TYPE_IMAGE
+
+/** ISOs/CD-ROM images default to read-only; folders/disks follow the item's own flag. */
+fun DiskItem.smbDefaultReadOnly(): Boolean = when {
+    mode.equals("Folder", ignoreCase = true) -> effectiveReadOnly()
+    !mode.equals("Disk", ignoreCase = true) || cdrom -> true
+    else -> effectiveReadOnly()
+}
 
 /** True when [path] is already listed as an image share. */
 fun SmbConfig.isImageShared(path: String?): Boolean =
     path != null && shares.any { it.type == SmbShare.TYPE_IMAGE && it.path == path }
+
+/** True when [path] is already listed as a share of [type]. */
+fun SmbConfig.isSharePresent(path: String?, type: String): Boolean =
+    path != null && shares.any { it.type == type && it.path == path }
 
 /**
  * Adds or removes one disk item from the SMB shares and keeps the server in step:
@@ -39,19 +56,20 @@ class SmbImageSharing(context: Context, rootManager: RootManager) {
 
     /** Returns null on success, or an error message to show to the person. */
     suspend fun setShared(item: DiskItem, shared: Boolean): String? {
-        val path = item.smbImagePath() ?: return "Error: Image path unknown"
+        val path = item.smbSharePath() ?: return "Error: Path unknown"
+        val shareType = item.smbShareType()
         val config = settings.configFlow.first()
 
         val shares = if (shared) {
-            if (config.isImageShared(path)) config.shares
+            if (config.isSharePresent(path, shareType)) config.shares
             else config.shares + SmbShare(
-                name = uniqueName(config, item.name.ifEmpty { File(path).nameWithoutExtension }),
+                name = uniqueName(config, item.name.ifEmpty { File(path).name }),
                 path = path,
-                type = SmbShare.TYPE_IMAGE,
+                type = shareType,
                 readOnly = item.smbDefaultReadOnly()
             )
         } else {
-            config.shares.filterNot { it.type == SmbShare.TYPE_IMAGE && it.path == path }
+            config.shares.filterNot { it.type == shareType && it.path == path }
         }
         settings.setShares(shares)
 

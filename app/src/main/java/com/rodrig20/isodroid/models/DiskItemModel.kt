@@ -11,7 +11,7 @@ import kotlinx.serialization.encoding.Encoder
 import java.util.UUID
 
 /**
- * Data class representing a disk item (ISO file or disk image)
+ * Data class representing a disk item (ISO file, disk image, or shared folder)
  * Contains information about the item and its current state
  */
 @InternalSerializationApi
@@ -19,14 +19,14 @@ import java.util.UUID
 data class DiskItem(
     @Serializable(with = UUIDSerializer::class)
     val id: UUID = UUID.randomUUID(), // Unique identifier for the disk item
-    val mode: String,                 // Mode of the item (e.g. "ISO" or "Disk")
+    val mode: String,                 // Mode of the item (e.g. "ISO", "Disk", or "Folder")
     val path: String? = null,        // Path to the file or folder
     val isActive: Boolean = false,   // Whether the item is currently active/mounted
     val lunId: String? = null,       // LUN ID if the item is mounted
     val name: String = "",           // Display name for the item
     val diskSizeGB: Double = 0.0,    // Size of the disk in GB (for disk mode)
     // Per-LUN flags, editable only while ejected. Null readOnly = auto
-    // from mode (ISO ro, Disk rw), preserving pre-existing items on upgrade.
+    // from mode (ISO/Folder ro, Disk rw), preserving pre-existing items on upgrade.
     val readOnly: Boolean? = null,
     val cdrom: Boolean = false,      // CD-ROM emulation (forces read-only)
     // Fixed image file for Disk mode (folder/name.img at creation time).

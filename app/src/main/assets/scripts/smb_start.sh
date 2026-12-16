@@ -75,7 +75,8 @@ mount_image() {
             return 0
         fi
     done
-    return 1
+    # Last resort: let the kernel auto-detect the filesystem.
+    mount -o "$OPT" "$DEV" "$DIR" 2>/dev/null
 }
 
 # Global section.
@@ -166,7 +167,7 @@ while [ "$N" -le "${SHARE_COUNT:-0}" ]; do
             OPT=rw
         fi
         if ! mount_image "$LOOPDEV" "$MNT" "$OPT"; then
-            echo "[isodroid] skip share $NAME: could not mount image" >&2
+            echo "[isodroid] skip share $NAME: could not mount image (fs unsupported or image unformatted)" >&2
             losetup -d "$LOOPDEV" 2>/dev/null
             rmdir "$MNT" 2>/dev/null
             continue
