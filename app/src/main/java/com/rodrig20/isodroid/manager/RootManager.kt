@@ -486,6 +486,15 @@ class RootManager(context: Context) {
     }
 
     /**
+     * Runs one of the SMB scripts from assets/scripts as root.
+     * @return The script's trailing status line ("Success", "Running", "Error: ...")
+     */
+    suspend fun runSmbScript(scriptName: String, args: List<String> = emptyList()): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        return resultLine(runScriptAsRoot(scriptName, args))
+    }
+
+    /**
      * Loads and executes as root a script from the assets folder
      * @param scriptName The name of the script file in assets/scripts/
      * @param args List of arguments to pass to the script
@@ -496,14 +505,14 @@ class RootManager(context: Context) {
         val startedAt = SystemClock.elapsedRealtime()
         try {
             // Read the script content from assets
-            val scriptContent = appContext.assets.open("scripts/$scriptName").bufferedReader().readText()
+            val scriptContent = appContext.assets.open("scripts/$scriptName").bufferedReader().readText().replace("\r\n", "\n")
 
             // Inject shared gadget helpers to avoid duplicated shell logic.
             val fullContent = if (scriptName == "gadget_common.sh") {
                 scriptContent
             } else {
                 val common = try {
-                    appContext.assets.open("scripts/gadget_common.sh").bufferedReader().readText()
+                    appContext.assets.open("scripts/gadget_common.sh").bufferedReader().readText().replace("\r\n", "\n")
                 } catch (_: Exception) {
                     ""
                 }

@@ -28,6 +28,21 @@ ISOdroid is an Android app that turns your device into a bootable USB drive. Wit
 5.  **Connect to a PC**: Plug your device into a computer, the system will detect a new USB drive with the mounted image.
 6.  **Unmount**: To remove the virtual drive, eject it directly from the app.
 
+## Network sharing (SMB)
+
+Settings > Network sharing (SMB) exposes phone folders and disk images to the local network as Windows/macOS/Linux shares (`\\<phone-ip>\<share>`), like a disk mapped over SMB.
+
+- **Folders**: shared as they are (read-only by default, switch to read/write per share).
+- **Images**: the image is loop-mounted by root and its filesystem is shared. An image that is mounted over USB cannot be shared, and an image shared over the network cannot be mounted over USB (the app refuses either way), because both sides writing to the same filesystem corrupts it.
+- **Login**: empty password means guest access (anyone on the network); set a password to require the configured user.
+
+The server is Samba, run as root by `assets/scripts/smb_start.sh`. **The binaries are not part of this repository.** The script looks for Samba in this order:
+
+1. Bundled in the app: a self-contained arm64 build placed in `app/src/main/jniLibs/arm64-v8a/` as `libsmbd.so` (smbd) and `libsmbpasswd.so` (smbpasswd, only needed for password login).
+2. Termux: install Termux (from F-Droid or GitHub, not the Play Store) and run `pkg install samba`. ISOdroid then runs `$PREFIX/bin/smbd` as root with Termux's libraries; no compiling needed.
+
+Bundled binaries are named `lib*.so` so Android extracts them to the native library directory; the script runs them from there and sets `LD_LIBRARY_PATH` to that folder for any extra `lib*.so` it needs. The password is kept in the app's private storage and handed to the script through a private temporary file, never as a command-line argument. SMB traffic is not encrypted unless Samba is built with it and the client requests it, so use it on networks you trust.
+
 ## Note
 
 New disk images are formatted in-app with the format from Settings (exFAT by default; FAT32, NTFS, ext4, F2FS or raw available, depending on your kernel's tools). FAT32 needs images of at least ~36MB.

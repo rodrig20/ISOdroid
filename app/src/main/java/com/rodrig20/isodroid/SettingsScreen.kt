@@ -227,6 +227,8 @@ fun SettingsScreen(
                     )
                 }
             )
+
+            com.rodrig20.isodroid.network.SmbSettingsSection(rootManager, snackbarHostState)
         }
 
         // LUN limit editor dialog.
