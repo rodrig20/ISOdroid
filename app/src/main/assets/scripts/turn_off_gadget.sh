@@ -2,6 +2,7 @@
 # Restore Android USB mode after disabling mass_storage.
 
 gadget_locate || exit 1
+gadget_log "turn_off: udc=${UDC_NAME:-none} bound=$(gadget_is_bound && echo yes || echo no) state=$(udc_state 2>/dev/null || echo unknown)"
 
 # Eject all media first so the host flushes cleanly.
 for f in "$FUNC_PATH"/lun*/file; do

@@ -13,11 +13,13 @@ USB_PRODUCT=$3
 USB_SERIAL=$4
 
 gadget_locate || exit 1
+gadget_log "turn_on: maxDevices=$MAX_DEVICES udc_state_before=$(udc_state 2>/dev/null || echo unknown) bound_before=$(gadget_is_bound && echo yes || echo no)"
 
 # Quiesce Android USB HAL so it does not re-bind mid-setup (main EBUSY source).
 setprop sys.usb.config none 2>/dev/null || true
 OLD_STATE=$(udc_state)
 if ! gadget_is_unbound; then
+    gadget_log "turn_on: unbinding gadget (state=$OLD_STATE)"
     unbind_gadget
     poll_until_success 5 udc_state_changed_from "$OLD_STATE" || true
 fi
@@ -71,8 +73,12 @@ if [ -n "$ID_SERIAL" ]; then
 fi
 
 # Pre-create empty LUNs before bind to avoid EBUSY on stock kernels
-if ! gadget_ensure_function; then
-    echo "Error: Could not set up mass_storage (toggle off and retry)"
+if ! FUNC_ERR=$(gadget_ensure_function 2>&1); then
+    if [ -n "$FUNC_ERR" ]; then
+        echo "$FUNC_ERR"
+    else
+        echo "Error: Could not set up mass_storage (toggle off and retry)"
+    fi
     exit 1
 fi
 i=0
@@ -84,6 +90,7 @@ while [ $i -lt "$MAX_DEVICES" ]; do
 done
 
 ln -s "$FUNC_PATH" "$CONFIG_PATH/$FUNC_NAME" 2>/dev/null || true
+gadget_log "turn_on: linked $FUNC_PATH -> $CONFIG_PATH/$FUNC_NAME (present=$( [ -L "$CONFIG_PATH/$FUNC_NAME" ] && echo yes || echo no ))"
 
 # Drop stale LUNs beyond the new limit; only empty ones are removed and the bare lun dir is never touched.
 i=$MAX_DEVICES
@@ -99,6 +106,7 @@ while [ $i -le 31 ]; do
 done
 
 if ! bind_gadget; then
+    gadget_log "turn_on: bind failed udc=${UDC_NAME:-none} udc_state=$(udc_state 2>/dev/null || echo unknown)"
     echo "Error: Could not bind USB controller (toggle off and retry)"
     exit 1
 fi
@@ -107,10 +115,13 @@ fi
 await_live_gadget 15
 RC=$?
 if [ "$RC" -eq 0 ]; then
+    gadget_log "turn_on: success (configured)"
     echo "Success"
 elif [ "$RC" -eq 2 ]; then
+    gadget_log "turn_on: bound but host not configured (state=$(udc_state 2>/dev/null || echo unknown))"
     echo "Success:waiting-host"
 else
+    gadget_log "turn_on: bind did not stick udc_state=$(udc_state 2>/dev/null || echo unknown) bound=$(gadget_is_bound && echo yes || echo no) link=$(our_link_present && echo yes || echo no)"
     echo "Error: Bind did not stick (unplug cable, enable, replug)"
     exit 1
 fi

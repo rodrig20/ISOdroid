@@ -45,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -116,6 +118,10 @@ fun SettingsScreen(
     // Kernel LUN probe state.
     var isProbing by remember { mutableStateOf(false) }
     var probedMax by remember { mutableStateOf<Int?>(null) }
+    // Debug report (capability/support summary) for bug reports.
+    var isCollectingReport by remember { mutableStateOf(false) }
+    var debugReport by remember { mutableStateOf<String?>(null) }
+    val clipboardManager = LocalClipboardManager.current
 
     // Initialize the charging state when the screen is created
     LaunchedEffect(Unit) {
@@ -225,6 +231,50 @@ fun SettingsScreen(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary
                         )
                     )
+                }
+            )
+            Divider()
+            SectionHeader("Debug")
+            PreferenceRow(
+                title = "Copy debug report",
+                summary = "Device/kernel/gadget capabilities and what works (for bug reports)",
+                enabled = !isCollectingReport,
+                onClick = {
+                    if (isCollectingReport) return@PreferenceRow
+                    isCollectingReport = true
+                    coroutineScope.launch {
+                        try {
+                            debugReport = rootManager.collectDebugReport()
+                        } catch (e: Exception) {
+                            snackbarHostState.showSnackbar("Error: Could not collect debug report")
+                        } finally {
+                            isCollectingReport = false
+                        }
+                    }
+                }
+            )
+        }
+
+        // Debug report dialog (copy/share-friendly).
+        debugReport?.let { report ->
+            AlertDialog(
+                onDismissRequest = { debugReport = null },
+                title = { Text("Debug report") },
+                text = {
+                    Text(
+                        text = report,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        clipboardManager.setText(AnnotatedString(report))
+                        coroutineScope.launch { snackbarHostState.showSnackbar("Debug report copied") }
+                    }) { Text("Copy") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { debugReport = null }) { Text("Close") }
                 }
             )
         }

@@ -20,14 +20,30 @@ gadget_log() {
 # Load the kernel modules required for USB gadget and mass storage support.
 ensure_modules() {
     for mod in loop libcomposite usb_f_mass_storage; do
-        modprobe "$mod" >/dev/null 2>&1 || true
+        if modprobe "$mod" >/dev/null 2>&1; then
+            gadget_log "modprobe $mod: ok"
+        else
+            if [ -d "/sys/module/$mod" ]; then
+                gadget_log "modprobe $mod: already present"
+            else
+                gadget_log "modprobe $mod: unavailable"
+            fi
+        fi
     done
 }
 
 # Mount ConfigFS if the USB gadget tree is not already available.
 ensure_configfs() {
     if [ ! -d /sys/kernel/config/usb_gadget ] && [ ! -d /config/usb_gadget ]; then
+        gadget_log "configfs: not found, attempting mount"
         mount -t configfs configfs /sys/kernel/config >/dev/null 2>&1 || true
+    fi
+    if [ -d /sys/kernel/config/usb_gadget ]; then
+        gadget_log "configfs: /sys/kernel/config/usb_gadget"
+    elif [ -d /config/usb_gadget ]; then
+        gadget_log "configfs: /config/usb_gadget"
+    else
+        gadget_log "configfs: usb_gadget missing"
     fi
 }
 
@@ -104,6 +120,10 @@ gadget_locate() {
 
     UDC_FILE="$G_DIR/UDC"
     detect_udc_name
+    UDC_LIST=$(ls -1 /sys/class/udc 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+    FUNC_LIST=$(ls -1 "$G_DIR/functions" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+    CFG_LIST=$(ls -1 "$G_DIR/configs" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+    gadget_log "locate: root=$CONFIG_ROOT gadget=$(basename "$G_DIR") udc=${UDC_NAME:-none} udcs=${UDC_LIST:-none} config=${CONFIG_NAME} funcs=${FUNC_LIST:-none} cfgs=${CFG_LIST:-none} target=$FUNC_NAME"
     return 0
 }
 
@@ -111,7 +131,11 @@ gadget_locate() {
 gadget_ensure_function() {
     mkdir -p "$FUNC_PATH" >/dev/null 2>&1 || true
     if [ ! -d "$FUNC_PATH" ]; then
-        echo "Error: Cannot set up mass_storage (unbind first)"
+        FUNC_DIR="$G_DIR/functions"
+        FUNC_LIST=$(ls -1 "$FUNC_DIR" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+        CFG_STATE="none"
+        if [ -d "$CONFIG_ROOT/usb_gadget" ]; then CFG_STATE="present"; fi
+        echo "Error: Cannot set up mass_storage at $FUNC_PATH (unbind first, cfg=$CFG_STATE funcs=${FUNC_LIST:-none})"
         return 1
     fi
     return 0
