@@ -15,6 +15,8 @@
 local.properties
 
 *.jks
+# Fixed debug keystore for debug/PR builds (stable signature). NOT the release key.
+!debug.keystore.jks
 
 # Kotlin build daemon state
 .kotlin/

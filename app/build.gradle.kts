@@ -21,6 +21,15 @@ android {
     }
 
     signingConfigs {
+        // Fixed debug keystore (committed) so debug/PR builds keep a stable signature across
+        // machines and CI runs, allowing updates to install over previous builds.
+        // NOT for release — release uses the secrets-backed keystore below.
+        getByName("debug") {
+            storeFile = file("../debug.keystore.jks")
+            storePassword = "android"
+            keyAlias = "debug"
+            keyPassword = "android"
+        }
         create("release") {
             storeFile = file("../" + System.getenv("KEYSTORE_FILE"))
             storePassword = System.getenv("KEYSTORE_PASSWORD")
