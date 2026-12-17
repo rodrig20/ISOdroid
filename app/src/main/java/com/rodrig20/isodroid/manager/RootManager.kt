@@ -1,9 +1,7 @@
 package com.rodrig20.isodroid.manager
 
 import android.content.Context
-import android.content.Intent
 import android.os.SystemClock
-import androidx.core.content.FileProvider
 import com.rodrig20.isodroid.data.SettingsRepository
 import com.rodrig20.isodroid.util.IsoLog
 import kotlinx.coroutines.Dispatchers
@@ -539,37 +537,13 @@ class RootManager(context: Context) {
     }
 
     /** Writes the execution log report to cache and returns a shareable content URI. */
-    suspend fun createExecutionLogShareUri(): android.net.Uri = withContext(Dispatchers.IO) {
-        val body = collectExecutionLogReport()
-        val dir = File(appContext.cacheDir, "diagnostics").apply { mkdirs() }
-        // Keep only the newest log export to avoid cache buildup.
-        dir.listFiles()?.forEach { runCatching { it.delete() } }
-        val ts = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
-        val file = File(dir, "isodroid-exec-log-$ts.txt")
-        file.writeText(body)
-        FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
-    }
-
     /**
      * Read-only summary of gadget capabilities: configfs presence, gadget path,
      * available functions, mass_storage support, and UDCs. Never mutates state.
      */
     private suspend fun gadgetCapabilitySummary(): String {
         if (!isRooted) return "skipped (not rooted)"
-        val d = '$'
-        val cmd = """
-            CFG=${d}( [ -d /sys/kernel/config/usb_gadget ] && echo /sys/kernel/config || { [ -d /config/usb_gadget ] && echo /config || echo none; }; )
-            G=${d}(ls -1 ${d}CFG/usb_gadget 2>/dev/null | head -n1 | tr -d '[:space:]')
-            if [ -z "${d}G" ]; then G=none; fi
-            FUNCS=${d}(ls -1 "${d}CFG/usb_gadget/${d}G/functions" 2>/dev/null | tr '\n' ',' | sed 's/,${d}//')
-            HAS_MASS=${d}(ls -1 "${d}CFG/usb_gadget/${d}G/functions" 2>/dev/null | grep '^mass_storage' | head -n1 | tr -d '[:space:]')
-            UDC=${d}(ls -1 /sys/class/udc 2>/dev/null | tr '\n' ',' | sed 's/,${d}//')
-            MSM=${d}( [ -d "${d}CFG/usb_gadget/${d}G/functions/mass_storage.0" ] && echo present || echo absent )
-            KMSG=${d}(dmesg 2>/dev/null | grep -iE 'mass_storage|usb_f_mass|configfs|gadget|udc' | tail -n 8 | tr '\n' ';' | cut -c1-500)
-            echo "cfg=${d}CFG gadget=${d}G funcs=${d}{FUNCS:-none} mass_storage=${d}{HAS_MASS:-missing} udcs=${d}{UDC:-none} mass_storage.0=${d}MSM dmesg=${d}{KMSG:-none}"
-        """.trimIndent()
-        val out = runAsRootForChecking(listOf(cmd)).trim()
-        return out.ifEmpty { "unavailable" }
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("caps")).trim().ifEmpty { "unavailable" }
     }
 
     /** Extra device/kernel/USB details useful in bug reports (read-only). */
@@ -603,47 +577,14 @@ class RootManager(context: Context) {
     }
 
     private suspend fun kernelModuleSummary(): String {
-        val d = '$'
-        val cmd = """
-            for m in libcomposite usb_f_mass_storage usb_f_fs android_usb configfs loop; do
-              if [ -d /sys/module/${d}m ]; then echo "${d}m=loaded"; else echo "${d}m=absent"; fi
-            done | tr '\n' ' '
-        """.trimIndent()
-        return runAsRootForChecking(listOf(cmd)).trim().ifEmpty { "unavailable" }
+        if (!isRooted) return "skipped (not rooted)"
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("modules")).trim().ifEmpty { "unavailable" }
     }
 
     /** Detailed gadget/LUN/UDC snapshot (read-only). */
     private suspend fun gadgetDetailSummary(): String {
-        val d = '$'
-        val cmd = """
-            CFG=${d}( [ -d /sys/kernel/config/usb_gadget ] && echo /sys/kernel/config || { [ -d /config/usb_gadget ] && echo /config || echo none; }; )
-            echo "configfs_root=${d}CFG"
-            for g in ${d}CFG/usb_gadget/*; do
-              [ -d "${d}g" ] || continue
-              echo "gadget=${d}(basename "${d}g") udc=${d}(cat "${d}g/UDC" 2>/dev/null | tr -d '[:space:]')"
-              for c in "${d}g"/configs/*; do
-                [ -d "${d}c" ] || continue
-                LINKS=${d}(ls -1 "${d}c" 2>/dev/null | while read n; do [ -L "${d}c/${d}n" ] && echo "${d}n->${d}(readlink "${d}c/${d}n" 2>/dev/null)"; done | tr '\n' ',' | sed 's/,${d}//')
-                echo "config=${d}(basename "${d}c") links=${d}{LINKS:-none}"
-              done
-              for f in "${d}g"/functions/mass_storage.*; do
-                [ -d "${d}f" ] || continue
-                for lun in "${d}f"/lun "${d}f"/lun.*; do
-                  [ -d "${d}lun" ] || continue
-                  FILE=${d}(cat "${d}lun/file" 2>/dev/null | tr -d '[:space:]')
-                  RO=${d}(cat "${d}lun/ro" 2>/dev/null | tr -d '[:space:]')
-                  REM=${d}(cat "${d}lun/removable" 2>/dev/null | tr -d '[:space:]')
-                  CD=${d}(cat "${d}lun/cdrom" 2>/dev/null | tr -d '[:space:]')
-                  echo "lun=${d}(basename "${d}lun") file=${d}{FILE:-empty} ro=${d}{RO:-?} removable=${d}{REM:-?} cdrom=${d}{CD:-?}"
-                done
-              done
-            done
-            for u in /sys/class/udc/*; do
-              [ -e "${d}u" ] || continue
-              echo "udc=${d}(basename "${d}u") state=${d}(cat "${d}u/state" 2>/dev/null | tr -d '[:space:]') function=${d}(cat "${d}u/function" 2>/dev/null | tr -d '[:space:]')"
-            done
-        """.trimIndent()
-        return runAsRootForChecking(listOf(cmd)).trim().ifEmpty { "unavailable" }
+        if (!isRooted) return "skipped (not rooted)"
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("detail")).trim().ifEmpty { "unavailable" }
     }
 
     /**
