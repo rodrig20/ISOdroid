@@ -39,8 +39,8 @@ assert_contains "RootManager logs mount failure context" "$RMGR" 'logFailureCont
 assert_contains "RootManager collects debug report" "$RMGR" 'fun collectDebugReport()'
 assert_contains "RootManager reports gadget caps" "$RMGR" 'fun gadgetCapabilitySummary()'
 
-assert_contains "Settings has debug report action" "$SETTINGS" 'Copy debug report'
-assert_contains "Settings copies report" "$SETTINGS" 'Debug report copied'
+assert_contains "Settings has save debug log action" "$SETTINGS" 'Save debug log'
+assert_contains "Settings uses execution log report" "$SETTINGS" 'collectExecutionLogReport()'
 
 log "== summary =="
 log "passed=$PASS failed=$FAIL"
