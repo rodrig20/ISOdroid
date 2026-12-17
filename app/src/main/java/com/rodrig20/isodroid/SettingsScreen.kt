@@ -45,15 +45,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rodrig20.isodroid.data.SettingsRepository
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.rodrig20.isodroid.data.UsbIdentity
+import com.rodrig20.isodroid.util.IsoLog
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Settings screen in the conventional Preferences style: section headers
@@ -118,10 +122,32 @@ fun SettingsScreen(
     // Kernel LUN probe state.
     var isProbing by remember { mutableStateOf(false) }
     var probedMax by remember { mutableStateOf<Int?>(null) }
-    // Debug report (capability/support summary) for bug reports.
-    var isCollectingReport by remember { mutableStateOf(false) }
-    var debugReport by remember { mutableStateOf<String?>(null) }
-    val clipboardManager = LocalClipboardManager.current
+    // Full diagnostic log: debug report first, then the in-app execution log.
+    var isSavingLog by remember { mutableStateOf(false) }
+    var pendingSaveLog by remember { mutableStateOf<String?>(null) }
+
+    val saveLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val content = pendingSaveLog
+        pendingSaveLog = null
+        if (uri == null || content == null) {
+            isSavingLog = false
+            return@rememberLauncherForActivityResult
+        }
+        coroutineScope.launch {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray())
+                } ?: throw IllegalStateException("Could not open destination")
+                snackbarHostState.showSnackbar("Log saved")
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar("Error: Could not save log")
+            } finally {
+                isSavingLog = false
+            }
+        }
+    }
 
     // Initialize the charging state when the screen is created
     LaunchedEffect(Unit) {
@@ -236,45 +262,24 @@ fun SettingsScreen(
             Divider()
             SectionHeader("Debug")
             PreferenceRow(
-                title = "Copy debug report",
-                summary = "Device/kernel/gadget capabilities and what works (for bug reports)",
-                enabled = !isCollectingReport,
+                title = "Save debug log",
+                summary = "Saves one .txt: debug report (device/kernel/gadget) + full execution log",
+                enabled = !isSavingLog,
                 onClick = {
-                    if (isCollectingReport) return@PreferenceRow
-                    isCollectingReport = true
+                    if (isSavingLog) return@PreferenceRow
+                    isSavingLog = true
                     coroutineScope.launch {
                         try {
-                            debugReport = rootManager.collectDebugReport()
+                            val content = rootManager.collectExecutionLogReport()
+                            pendingSaveLog = content
+                            val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                            saveLogLauncher.launch("isodroid-log-$ts.txt")
                         } catch (e: Exception) {
-                            snackbarHostState.showSnackbar("Error: Could not collect debug report")
-                        } finally {
-                            isCollectingReport = false
+                            pendingSaveLog = null
+                            isSavingLog = false
+                            snackbarHostState.showSnackbar("Error: Could not collect log")
                         }
                     }
-                }
-            )
-        }
-
-        // Debug report dialog (copy/share-friendly).
-        debugReport?.let { report ->
-            AlertDialog(
-                onDismissRequest = { debugReport = null },
-                title = { Text("Debug report") },
-                text = {
-                    Text(
-                        text = report,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        clipboardManager.setText(AnnotatedString(report))
-                        coroutineScope.launch { snackbarHostState.showSnackbar("Debug report copied") }
-                    }) { Text("Copy") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { debugReport = null }) { Text("Close") }
                 }
             )
         }
