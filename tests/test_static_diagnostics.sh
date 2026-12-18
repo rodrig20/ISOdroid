@@ -41,6 +41,21 @@ assert_contains "RootManager reports gadget caps" "$RMGR" 'fun gadgetCapabilityS
 
 assert_contains "Settings has save debug log action" "$SETTINGS" 'Save debug log'
 assert_contains "Settings uses execution log report" "$SETTINGS" 'collectExecutionLogReport()'
+assert_contains "Settings mentions SMB in debug report" "$SETTINGS" 'gadget/SMB'
+
+SMBMGR="$ROOT/app/src/main/java/com/rodrig20/isodroid/network/SmbManager.kt"
+SHARING="$ROOT/app/src/main/java/com/rodrig20/isodroid/network/ImageSharing.kt"
+
+assert_contains "SmbManager logs rejected starts" "$SMBMGR" 'smb start: rejected'
+assert_contains "SmbManager logs start result" "$SMBMGR" 'smb start: ->'
+assert_contains "SmbManager logs status" "$SMBMGR" 'smb status: running='
+assert_contains "SmbManager logs discovery" "$SMBMGR" 'smb discovery: enabled='
+assert_contains "SmbManager logs reachable addresses" "$SMBMGR" 'smb addresses:'
+assert_contains "ImageSharing logs share changes" "$SHARING" 'smb share:'
+assert_contains "ImageSharing logs apply decisions" "$SHARING" 'smb apply:'
+assert_contains "RootManager logs SMB failure context" "$RMGR" 'logSmbFailureContext(scriptName)'
+assert_contains "RootManager reports SMB status" "$RMGR" 'smbStatus=$smbStatus'
+assert_contains "RootManager reports SMB daemon facts" "$RMGR" 'smb=$smbDetail'
 
 log "== summary =="
 log "passed=$PASS failed=$FAIL"
