@@ -81,7 +81,7 @@ fun SmbSettingsSection(
     val loginSummary = if (config.isGuest) {
         "Guest access (user \"Guest\"). Windows 10/11 usually refuses it"
     } else {
-        "User: ${config.username} · Password: ${config.password}"
+        "User: ${config.username}"
     }
     val hasWritableShare = config.shares.any { !it.readOnly }
 
