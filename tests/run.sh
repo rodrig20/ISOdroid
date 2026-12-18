@@ -15,6 +15,7 @@ run() {
 }
 
 run "$DIR/test_gadget_common.sh"
+run "$DIR/test_smb_scripts.sh"
 run "$DIR/test_static_diagnostics.sh"
 
 if [ "$FAIL" -ne 0 ]; then
