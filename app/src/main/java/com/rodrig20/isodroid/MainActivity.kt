@@ -274,8 +274,10 @@ fun App() {
                 notify(result)
                 return false
             }
+            // "Success:waiting-host" is not an error: the gadget is bound and the
+            // mount can proceed. The person can see whether a cable is plugged.
             if (result.contains("waiting-host")) {
-                notify("Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)")
+                IsoLog.i("gadget on, waiting for host enumeration")
             }
             return true
         }
@@ -501,10 +503,12 @@ fun HomeScreen(
                                     snackbarHostState.showSnackbar(enabled)
                                     return@launch
                                 }
+                                // "Success:waiting-host" is fine: the gadget is bound,
+                                // so mount the item and flip the switch. No snackbar:
+                                // showSnackbar suspends until dismissed and would keep
+                                // the switch from changing state until then.
                                 if (enabled.contains("waiting-host")) {
-                                    snackbarHostState.showSnackbar(
-                                        "Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)"
-                                    )
+                                    IsoLog.i("gadget on, waiting for host enumeration")
                                 }
                             }
                             // Mount the item if the new state is active
