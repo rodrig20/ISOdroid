@@ -494,6 +494,7 @@ class RootManager(context: Context) {
         if (!isRooted) return
         IsoLog.i("env: kernel=${unameRelease()} ${linkStatus()}")
         IsoLog.i("env: gadgetCaps=${gadgetCapabilitySummary()}")
+        IsoLog.i("env: smb=${runSmbScript("smb_status.sh")}")
         // Both probes log their own results; probing LUNs uses a throwaway
         // unbound function instance, so it is safe to run while the gadget is on.
         probeMaxLuns()
@@ -523,6 +524,8 @@ class RootManager(context: Context) {
         val kernel = unameAll()
         val rooted = isRooted
         val gadgetStatus = if (rooted) resultLine(runScriptAsRoot("check_gadget_status.sh")).ifBlank { "unknown" } else "skipped (not rooted)"
+        val smbStatus = if (rooted) runSmbScript("smb_status.sh") else "skipped (not rooted)"
+        val smbDetail = if (rooted) smbCapabilitySummary() else "skipped (not rooted)"
         val link = if (rooted) linkStatus() else "skipped (not rooted)"
         val caps = gadgetCapabilitySummary()
         val maxLuns = if (rooted) probeMaxLuns() else "skipped (not rooted)"
@@ -553,6 +556,8 @@ class RootManager(context: Context) {
             appendLine("usbProps=$usbProps")
             appendLine("modules=$modules")
             appendLine("gadgetDetail=$gadgetDetail")
+            appendLine("smbStatus=$smbStatus")
+            appendLine("smb=$smbDetail")
         }.trimEnd()
         IsoLog.i("debug report:\n$report")
         return report
@@ -579,6 +584,23 @@ class RootManager(context: Context) {
     private suspend fun gadgetCapabilitySummary(): String {
         if (!isRooted) return "skipped (not rooted)"
         return runScriptAsRoot("collect_gadget_diag.sh", listOf("caps")).trim().ifEmpty { "unavailable" }
+    }
+
+    /**
+     * Read-only SMB/daemon facts for bug reports. The job file is never read:
+     * it contains the SMB password. Only counts and the daemon log tail are kept.
+     */
+    private suspend fun smbCapabilitySummary(): String {
+        if (!isRooted) return "skipped (not rooted)"
+        return runAsRootForChecking(
+            listOf(
+                "B=/data/local/tmp/isodroid-smb; echo " +
+                    "pidfile=\$( [ -f \$B/smbd.pid ] && echo present || echo none ) " +
+                    "loops=\$(wc -l < \$B/loops 2>/dev/null || echo 0) " +
+                    "job=\$( [ -f \$B/job.conf ] && echo pending || echo none ) " +
+                    "log=\$(tail -n 5 \$B/smbd.log 2>/dev/null | tr '\\n' '|' | cut -c1-500)"
+            )
+        ).trim().ifEmpty { "unavailable" }
     }
 
     /** Extra device/kernel/USB details useful in bug reports (read-only). */
@@ -679,7 +701,30 @@ class RootManager(context: Context) {
     suspend fun runSmbScript(scriptName: String, args: List<String> = emptyList()): String {
         if (!isRooted) return "Error: Device is not rooted"
         // Bounded: a su/daemon that never closes the pipe must not hang the UI lock forever.
-        return resultLine(runScriptAsRoot(scriptName, args, timeoutMs = SMB_SCRIPT_TIMEOUT_MS))
+        val result = resultLine(runScriptAsRoot(scriptName, args, timeoutMs = SMB_SCRIPT_TIMEOUT_MS))
+        // SMB failures used to be a bare "Error: ..." with no daemon context.
+        if (result.startsWith("Error")) logSmbFailureContext(scriptName)
+        return result
+    }
+
+    /**
+     * Read-only SMB context after a failed script: pid/liveness, port state,
+     * leftover loop mounts and the tail of the daemon log (the daemon writes
+     * there, not to stdout). One shell line because runAsRootForChecking only
+     * returns its last line. Never prints the job file: it holds the password.
+     */
+    private suspend fun logSmbFailureContext(operation: String) {
+        if (!isRooted) return
+        val facts = runAsRootForChecking(
+            listOf(
+                "B=/data/local/tmp/isodroid-smb; P=\$(cat \$B/smbd.pid 2>/dev/null || echo); " +
+                    "echo smb pid=\${P:-none} alive=\$([ -n \"\$P\" ] && [ -d /proc/\$P ] && echo yes || echo no) " +
+                    "listen445=\$(grep -qi ':01BD ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && echo yes || echo no) " +
+                    "loops=\$(wc -l < \$B/loops 2>/dev/null || echo 0) " +
+                    "log=\$(tail -n 5 \$B/smbd.log 2>/dev/null | tr '\\n' '|' | cut -c1-500)"
+            )
+        ).trim()
+        IsoLog.w("failureContext($operation): ${facts.ifEmpty { "unavailable" }}")
     }
 
     /**

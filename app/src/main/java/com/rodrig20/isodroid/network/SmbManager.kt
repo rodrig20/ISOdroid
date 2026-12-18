@@ -26,10 +26,19 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
     /** Starts (or restarts) the server with [config]. Returns "Success" or "Error: ...". */
     suspend fun start(config: SmbConfig): String = withContext(Dispatchers.IO) {
         val shares = config.shares.filter { SmbShare.sanitizeName(it.name).isNotEmpty() }
-        if (shares.isEmpty()) return@withContext "Error: Add at least one share first"
+        if (shares.isEmpty()) {
+            IsoLog.w("smb start: rejected, no usable shares (configured=${config.shares.size})")
+            return@withContext "Error: Add at least one share first"
+        }
         if (shares.map { SmbShare.sanitizeName(it.name).lowercase() }.toSet().size != shares.size) {
+            IsoLog.w("smb start: rejected, duplicate share names")
             return@withContext "Error: Share names must be unique"
         }
+        // Never log paths, user names or the password: only the shape of the request.
+        IsoLog.i(
+            "smb start: shares=${shares.size} types=[${shares.joinToString(",") { it.type }}] " +
+                "port=${config.port} guest=${config.isGuest} discovery=${config.discoveryEnabled}"
+        )
 
         // The job file carries the password, so only the app (and root) may read it.
         val job = File.createTempFile("smb_job_", ".sh", appContext.cacheDir)
@@ -40,7 +49,7 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
             job.setWritable(true, true)
             job.writeText(buildJob(config, shares))
             val result = rootManager.runSmbScript("smb_start.sh", listOf(job.absolutePath))
-            IsoLog.i("smb start: shares=${shares.size} guest=${config.isGuest} -> $result")
+            IsoLog.i("smb start: -> $result")
             if (result == "Success") applyDiscovery(config) else DiscoveryService.stop(appContext)
             result
         } finally {
@@ -51,13 +60,15 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
 
     suspend fun stop(): String {
         val result = rootManager.runSmbScript("smb_stop.sh")
-        IsoLog.i("smb stop -> $result")
+        IsoLog.i("smb stop: -> $result")
         DiscoveryService.stop(appContext)
+        IsoLog.i("smb discovery: stopped with server")
         return result
     }
 
     /** Announces the phone in the Windows Network folder, or withdraws it, per [config]. */
     fun applyDiscovery(config: SmbConfig) {
+        IsoLog.i("smb discovery: enabled=${config.discoveryEnabled} name=${config.deviceName}")
         if (config.discoveryEnabled) {
             DiscoveryService.start(appContext, config.deviceName, deviceUuid())
         } else {
@@ -73,7 +84,11 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
         return java.util.UUID.nameUUIDFromBytes("isodroid-$androidId".toByteArray()).toString()
     }
 
-    suspend fun isRunning(): Boolean = rootManager.runSmbScript("smb_status.sh") == "Running"
+    suspend fun isRunning(): Boolean {
+        val running = rootManager.runSmbScript("smb_status.sh") == "Running"
+        IsoLog.d("smb status: running=$running")
+        return running
+    }
 
     /**
      * IPv4 addresses the server can be reached on, as "ip (interface)". Mobile-data and
@@ -83,7 +98,9 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
     suspend fun localAddresses(): List<String> {
         val all = interfaceAddresses().ifEmpty { rootAddresses() }
         val reachable = all.filter { (name, _) -> NOT_REACHABLE_PREFIXES.none { name.startsWith(it) } }
-        return (reachable.ifEmpty { all }).map { (name, ip) -> "$ip ($name)" }.distinct()
+        val result = (reachable.ifEmpty { all }).map { (name, ip) -> "$ip ($name)" }.distinct()
+        IsoLog.i("smb addresses: ${result.joinToString(", ").ifEmpty { "none" }}")
+        return result
     }
 
     private fun interfaceAddresses(): List<Pair<String, String>> {
@@ -96,7 +113,8 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
                         .mapNotNull { it.hostAddress }
                         .map { nif.name to it }
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            IsoLog.w("smb addresses: Java interface probe failed -> ${e.message}")
             emptyList()
         }
     }
