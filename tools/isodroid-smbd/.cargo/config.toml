@@ -1,0 +1,4 @@
+[target.aarch64-unknown-linux-musl]
+linker = '/tmp/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc'
+[target.armv7-unknown-linux-musleabihf]
+linker = '/tmp/armv7l-linux-musleabihf-cross/bin/armv7l-linux-musleabihf-gcc'
