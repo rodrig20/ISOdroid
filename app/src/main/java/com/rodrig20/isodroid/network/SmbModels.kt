@@ -85,6 +85,24 @@ class SmbSettingsRepository(private val context: Context) {
         context.smbDataStore.edit { it[SHARES_KEY] = json.encodeToString(shares) }
     }
 
+    /**
+     * First run only: gives the server a real password. The bundled SMB server
+     * accepts guest logons solely under the literal user name "Guest" and refuses
+     * them when the client demands signing (Windows 11 does), so a password-less
+     * setup cannot be reached from Windows. Someone who later saves an empty
+     * password on purpose keeps guest mode: the key then exists and is not touched.
+     */
+    suspend fun ensureCredentials() {
+        context.smbDataStore.edit { prefs ->
+            if (prefs[PASSWORD_KEY] == null) {
+                val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+                val rnd = java.security.SecureRandom()
+                prefs[PASSWORD_KEY] = (1..8).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
+                if (prefs[USER_KEY] == null) prefs[USER_KEY] = SmbConfig.DEFAULT_USER
+            }
+        }
+    }
+
     /** Username is reduced to a safe token; password may not contain line breaks. */
     suspend fun setCredentials(username: String, password: String) {
         val safeUser = username.filter { it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-' }

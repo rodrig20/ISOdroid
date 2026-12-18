@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.InternalSerializationApi
 import java.io.BufferedReader
@@ -25,6 +26,10 @@ private fun shellQuote(value: String): String =
  * Manages USB gadget configuration, mounting/ejecting items, and checking root status
  */
 class RootManager(context: Context) {
+    private companion object {
+        const val SMB_SCRIPT_TIMEOUT_MS = 30_000L
+    }
+
     private val appContext = context.applicationContext
 
     // Tracks whether the device has root access
@@ -521,7 +526,8 @@ class RootManager(context: Context) {
      */
     suspend fun runSmbScript(scriptName: String, args: List<String> = emptyList()): String {
         if (!isRooted) return "Error: Device is not rooted"
-        return resultLine(runScriptAsRoot(scriptName, args))
+        // Bounded: a su/daemon that never closes the pipe must not hang the UI lock forever.
+        return resultLine(runScriptAsRoot(scriptName, args, timeoutMs = SMB_SCRIPT_TIMEOUT_MS))
     }
 
     /**
@@ -530,8 +536,14 @@ class RootManager(context: Context) {
      * @param args List of arguments to pass to the script
      * @return The output from the script execution
      */
-    private suspend fun runScriptAsRoot(scriptName: String, args: List<String> = emptyList()): String = withContext(Dispatchers.IO) {
+    private suspend fun runScriptAsRoot(
+        scriptName: String,
+        args: List<String> = emptyList(),
+        timeoutMs: Long? = null
+    ): String = withContext(Dispatchers.IO) {
         var output: String
+        var watchdog: kotlinx.coroutines.Job? = null
+        var timedOut = false
         val startedAt = SystemClock.elapsedRealtime()
         try {
             // Read the script content from assets
@@ -566,6 +578,16 @@ class RootManager(context: Context) {
             )
 
             val process = Runtime.getRuntime().exec(arrayOf("su", "-c", fullCommand))
+            // Nothing is ever written to the script's stdin; closing it keeps background
+            // children from inheriting an open pipe.
+            try { process.outputStream.close() } catch (_: Exception) {}
+            if (timeoutMs != null) {
+                watchdog = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+                    delay(timeoutMs)
+                    timedOut = true
+                    process.destroyForcibly() // closes the pipes, so the reads below return
+                }
+            }
 
             val reader = BufferedReader(InputStreamReader(process.inputStream))
             val errorReader = BufferedReader(InputStreamReader(process.errorStream))
@@ -587,15 +609,21 @@ class RootManager(context: Context) {
 
             process.waitFor()
             val exitCode = process.exitValue()
+            watchdog?.cancel()
 
             // Clean up the temporary file
             tempScript.delete()
 
             output = outputBuilder.toString().trim()
+            if (timedOut) {
+                IsoLog.w("script $scriptName: timed out after ${timeoutMs}ms")
+                output = "Error: $scriptName timed out"
+            }
 
             IsoLog.d("script $scriptName: end exit=$exitCode tookMs=${SystemClock.elapsedRealtime() - startedAt}")
             IsoLog.block("script $scriptName", output)
         } catch (e: Exception) {
+            watchdog?.cancel()
             IsoLog.e("script $scriptName: threw after ${SystemClock.elapsedRealtime() - startedAt}ms", e)
             e.printStackTrace()
             output = "Error: Could not execute script - ${e.message}"

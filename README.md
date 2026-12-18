@@ -13,43 +13,54 @@ ISOdroid is an Android app that turns your device into a bootable USB drive. Wit
 - **Manage Images**: Easily add or remove disk images from your mount list.
 - **Power Management**: Optionally disable device charging to save battery when connected to a laptop.
 - **Multiple Devices (LUNs)**: Supports multiple simulated storage devices. The maximum number of LUNs is set by the `FSG_MAX_LUNS` kernel macro.
-- **SMB**: Suppoprts folder/image sharing on the network via SMB.
+- **SMB**: Supports folder/image sharing on the local network via SMB (no Termux, no external dependency).
 
 ## Requirements
 
 - **Device & Kernel**: Most modern AOSP kernels have ConfigFS mass storage support (`CONFIG_USB_CONFIGFS_MASS_STORAGE`) and a writable `/config/usb_gadget` or `/sys/kernel/config/usb_gadget`. It ships enabled (`=y`) in Android's Generic Kernel Image baseline.
 - **Root Access Methods**: Works with the usual root solutions such as **Magisk**, **KernelSU**, or similar.
 
-### SMB Requirements
-- SMB requires the `SAMBA` package to be installed on the device. We recommend installation via `Termux` with the command :
-```bash
-pkg install samba
-``` 
-
-
 ## How to Use
 
 1.  **Root Access**: The app needs root to manage USB gadget functionality. Make sure your device is rooted.
 2.  **Grant Permissions**: Allow root access when prompted on first launch.
-3.  **Define access type**: Choose between USB and Network access (SMB)
+3.  **Choose access type**: Use USB mass storage and/or Network sharing (SMB).
 4.  **Add an Image**: Tap the add (+) button and select a disk image (`.iso`, `.img`, etc.).
 5.  **Connect to a PC**: Plug your device into a computer, the system will detect a new USB drive with the mounted image.
 6.  **Unmount**: To remove the virtual drive, eject it directly from the app.
 
 ## Network sharing (SMB)
 
-Settings > Network sharing (SMB) exposes phone folders and disk images to the local network as Windows/macOS/Linux shares (`\\<phone-ip>\<share>`), like a disk mapped over SMB.
+Settings > Network sharing (SMB) exposes phone folders and disk images to the local network as Windows/macOS/Linux shares (`\\<phone-ip>\<share>`).
 
 - **Folders**: shared as they are (read-only by default, switch to read/write per share).
 - **Images**: the image is loop-mounted by root and its filesystem is shared. An image that is mounted over USB cannot be shared, and an image shared over the network cannot be mounted over USB (the app refuses either way), because both sides writing to the same filesystem corrupts it.
-- **Login**: empty password means guest access (anyone on the network); set a password to require the configured user.
+- **Login**: on first use the app generates a random 8-character password for the user `isodroid`. Both are shown in Settings > Network sharing (SMB) > Login and can be changed there. On Windows, enter them once when prompted and tick "Remember my credentials".
+- **Guest access**: saving an empty password switches the server to guest mode, but this is **not recommended and usually does not work on Windows**. The bundled SMB server only accepts guest logons under the literal user name `Guest`, and refuses them when the client requires SMB signing (Windows 11 does). Any other user name is rejected, so Windows keeps asking for credentials. Linux and macOS clients are generally fine with guest mode. If you need password-less access on Windows, you must also allow insecure guest logons on the PC, and signing must not be required there.
+- **Toggle / server start failures**: if the server fails to start when you enable a share, the share is reverted and the error is shown. Server scripts have a 30 s timeout so the UI never stays locked.
 
-The server is Samba, run as root by `assets/scripts/smb_start.sh`. **The binaries are not part of this repository.** The script looks for Samba in this order:
+The SMB server is the [paltaio/rust-smb-server](https://github.com/paltaio/rust-smb-server) library (MIT), built as a small Android wrapper binary (`tools/isodroid-smbd`). The app ships the binary in `jniLibs/<abi>/libisodroid_smbd.so` and runs it as root from `assets/scripts/smb_start.sh`. No Termux package and no external Samba install is required.
 
-1. Bundled in the app: a self-contained arm64 build placed in `app/src/main/jniLibs/arm64-v8a/` as `libsmbd.so` (smbd) and `libsmbpasswd.so` (smbpasswd, only needed for password login).
-2. Termux: install Termux (from F-Droid or GitHub, not the Play Store) and run `pkg install samba`. ISOdroid then runs `$PREFIX/bin/smbd` as root with Termux's libraries; no compiling needed.
+Typical PC connection: mobile data on + USB/Wi-Fi tethering to the PC. The PC reaches the phone on the tether interface (for example `rndis0`, `ncm0`, `ap0`, `wlan1`) at an address like `192.168.42.129` or `192.168.43.1`. SMB traffic is intended for trusted local/tethered networks.
 
-Bundled binaries are named `lib*.so` so Android extracts them to the native library directory; the script runs them from there and sets `LD_LIBRARY_PATH` to that folder for any extra `lib*.so` it needs. The password is kept in the app's private storage and handed to the script through a private temporary file, never as a command-line argument. SMB traffic is not encrypted unless Samba is built with it and the client requests it, so use it on networks you trust.
+## Building the app
+
+From the project root (PowerShell on Windows):
+
+```powershell
+.\gradlew.bat assembleDebug
+```
+
+The APK is written to `app\build\outputs\apk\debug\app-debug.apk`. On Linux/macOS use `./gradlew assembleDebug`.
+
+## Building the SMB binary
+
+The APK expects the server binary at:
+
+- `app/src/main/jniLibs/arm64-v8a/libisodroid_smbd.so`
+- `app/src/main/jniLibs/armeabi-v7a/libisodroid_smbd.so`
+
+Local build (needs Rust target + Android NDK/cargo-ndk or zigbuild on your machine) or use GitHub Actions workflow `.github/workflows/build-smbd.yml` (`workflow_dispatch`) and place the produced artifacts into `app/src/main/jniLibs/<abi>/`.
 
 ## Note
 
@@ -65,3 +76,8 @@ done
 ## Warning
 
 ISOdroid performs low-level operations that require root. Misuse can cause system instability. Use at your own risk. The developers are not responsible for any damage to your device.
+
+## Licenses
+
+- ISOdroid: MIT (see `LICENSE`).
+- SMB server library: [paltaio/rust-smb-server](https://github.com/paltaio/rust-smb-server), MIT.

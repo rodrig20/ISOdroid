@@ -58,6 +58,7 @@ class SmbImageSharing(context: Context, rootManager: RootManager) {
     suspend fun setShared(item: DiskItem, shared: Boolean): String? {
         val path = item.smbSharePath() ?: return "Error: Path unknown"
         val shareType = item.smbShareType()
+        if (shared) settings.ensureCredentials()
         val config = settings.configFlow.first()
 
         val shares = if (shared) {
@@ -81,7 +82,16 @@ class SmbImageSharing(context: Context, rootManager: RootManager) {
         // un-sharing only restarts it if it was already running.
         if (shared || running) {
             val result = manager.start(config.copy(shares = shares))
-            if (result != "Success") return result
+            if (result != "Success") {
+                // Roll the share back so the switch returns to "off" together with the
+                // error, instead of showing "on" for a server that never came up.
+                if (shared) {
+                    settings.setShares(config.shares)
+                    // Other shares were serving before this attempt: bring them back.
+                    if (running && config.shares.isNotEmpty()) manager.start(config)
+                }
+                return result
+            }
         }
         return null
     }

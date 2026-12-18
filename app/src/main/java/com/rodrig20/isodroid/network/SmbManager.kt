@@ -14,11 +14,11 @@ private fun shellQuote(value: String): String =
     "'" + value.replace("'", "'\"'\"'") + "'"
 
 /**
- * Starts and stops the root-run Samba server (smbd) and reports where it can be reached.
+ * Starts and stops the root-run SMB server and reports where it can be reached.
  *
  * The app never speaks SMB itself: it writes a private job file, hands it to
- * assets/scripts/smb_start.sh as root, and the script builds smb.conf, loop-mounts
- * image shares and launches the bundled smbd binary.
+ * assets/scripts/smb_start.sh as root, and the script loop-mounts image shares
+ * and launches the bundled SMB server binary (paltaio/rust-smb-server wrapper).
  */
 class SmbManager(context: Context, private val rootManager: RootManager) {
     private val appContext = context.applicationContext

@@ -54,6 +54,7 @@ fun SmbSettingsSection(
     var showPassword by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        settings.ensureCredentials()
         running = manager.isRunning()
     }
 
@@ -63,7 +64,11 @@ fun SmbSettingsSection(
         if (!running) snackbarHostState.showSnackbar(result)
     }
 
-    val loginSummary = if (config.isGuest) "Guest access, no password" else "User: ${config.username}"
+    val loginSummary = if (config.isGuest) {
+        "Guest access (user \"Guest\"). Windows 10/11 usually refuses it"
+    } else {
+        "User: ${config.username} · Password: ${config.password}"
+    }
     val hasWritableShare = config.shares.any { !it.readOnly }
 
     SectionHeader("Network sharing (SMB)")
@@ -96,7 +101,9 @@ fun SmbSettingsSection(
                         value = dialogPass,
                         onValueChange = { dialogPass = it },
                         label = { Text("Password") },
-                        supportingText = { Text("Leave empty for guest access (no login)") },
+                        supportingText = {
+                            Text("Windows needs a password. Empty = guest, which Windows usually blocks")
+                        },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {

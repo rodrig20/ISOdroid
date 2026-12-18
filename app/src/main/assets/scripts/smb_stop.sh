@@ -12,16 +12,33 @@ fi
 # Safe to run when nothing is running.
 
 BASE=/data/local/tmp/isodroid-smb
+PIDFILE="$BASE/smbd.pid"
 
-if [ -f "$BASE/smbd.pid" ]; then
-    PID=$(cat "$BASE/smbd.pid" 2>/dev/null)
-    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null
-        sleep 1
-        kill -0 "$PID" 2>/dev/null && kill -9 "$PID" 2>/dev/null
+if [ -f "$PIDFILE" ]; then
+    PID=$(cat "$PIDFILE" 2>/dev/null)
+    if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+        CMD=$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null)
+        case "$CMD" in
+            *isodroid_smbd*|*libsmbd*|*smbd*)
+                kill "$PID" 2>/dev/null
+                sleep 1
+                [ -d "/proc/$PID" ] && kill -9 "$PID" 2>/dev/null
+                ;;
+        esac
     fi
-    rm -f "$BASE/smbd.pid"
+    rm -f "$PIDFILE"
 fi
+
+# Also stop any stray isodroid smbd process by cmdline match (best effort).
+for P in /proc/[0-9]*/cmdline; do
+    C=$(tr '\0' ' ' < "$P" 2>/dev/null)
+    case "$C" in
+        *isodroid_smbd*|*libisodroid_smbd.so*|*/isodroid-smb/*)
+            PID=$(basename "$(dirname "$P")")
+            kill "$PID" 2>/dev/null
+            ;;
+    esac
+done
 
 # Each line of $BASE/loops is "<loopdev> <mountdir>", written by smb_start.sh.
 if [ -f "$BASE/loops" ]; then
@@ -35,5 +52,7 @@ if [ -f "$BASE/loops" ]; then
     done < "$BASE/loops"
     rm -f "$BASE/loops"
 fi
+
+rm -f "$BASE/job.conf" 2>/dev/null
 
 echo "Success"

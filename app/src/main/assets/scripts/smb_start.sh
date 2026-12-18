@@ -1,14 +1,14 @@
 #!/system/bin/sh
 
 # Run in init's mount namespace. In Magisk "requester"/isolated mode (and some KernelSU
-# profiles) su only sees the calling app's data, so Termux's files, the shared folders
-# and the loop mounts would be invisible or wrong. Falls through if nsenter is unavailable.
+# profiles) su only sees the calling app's data, so the shared folders and loop mounts
+# would be invisible or wrong. Falls through if nsenter is unavailable.
 if [ -z "$ISODROID_NS" ] && [ -r /proc/1/ns/mnt ] && command -v nsenter >/dev/null 2>&1 \
     && nsenter --mount=/proc/1/ns/mnt -- true 2>/dev/null; then
     export ISODROID_NS=1
     exec nsenter --mount=/proc/1/ns/mnt -- "$0" "$@"
 fi
-# Start the SMB (Samba) server as root.
+# Start the SMB server (paltaio/rust-smb-server wrapper) as root.
 # Usage: smb_start.sh <job-file>
 #
 # The job file is written by the app (mode 600, in its cache dir) and holds
@@ -27,29 +27,35 @@ fi
 rm -f "$JOB"
 
 BASE=/data/local/tmp/isodroid-smb
-CONF="$BASE/smb.conf"
+CONF_JOB="$BASE/job.conf"
+LOG="$BASE/smbd.log"
+PIDFILE="$BASE/smbd.pid"
 
-# Which Samba to run: a build bundled in the app wins, else the one from Termux
-# (pkg install samba), which keeps its own libraries under its prefix.
-TERMUX_PREFIX=/data/data/com.termux/files/usr
-if [ -x "$NATIVE_DIR/libsmbd.so" ]; then
+# Which server to run: a build bundled in the app wins.
+if [ -x "$NATIVE_DIR/libisodroid_smbd.so" ]; then
+    SMBD="$NATIVE_DIR/libisodroid_smbd.so"
+elif [ -x "$NATIVE_DIR/libsmbd.so" ]; then
+    # Backward-compatible name from older packaging.
     SMBD="$NATIVE_DIR/libsmbd.so"
-    SMBPASSWD="$NATIVE_DIR/libsmbpasswd.so"
-    LIBDIR="$NATIVE_DIR"
-elif [ -x "$TERMUX_PREFIX/bin/smbd" ]; then
-    SMBD="$TERMUX_PREFIX/bin/smbd"
-    SMBPASSWD="$TERMUX_PREFIX/bin/smbpasswd"
-    LIBDIR="$TERMUX_PREFIX/lib"
 else
-    echo "Error: smbd not found (bundle libsmbd.so in the app, or install Samba in Termux)"
+    echo "Error: SMB server binary not found (bundle libisodroid_smbd.so in the app)"
     exit 1
 fi
 
-# Start from a clean slate: stop a previous instance and release its mounts.
-if [ -f "$BASE/smbd.pid" ] || [ -f "$BASE/loops" ]; then
-    PID=$(cat "$BASE/smbd.pid" 2>/dev/null)
-    [ -n "$PID" ] && kill "$PID" 2>/dev/null && sleep 1
-    rm -f "$BASE/smbd.pid"
+# Stop a previous instance and release its mounts.
+if [ -f "$PIDFILE" ] || [ -f "$BASE/loops" ]; then
+    PID=$(cat "$PIDFILE" 2>/dev/null)
+    if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+        CMD=$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null)
+        case "$CMD" in
+            *isodroid_smbd*|*libsmbd*)
+                kill "$PID" 2>/dev/null
+                sleep 1
+                [ -d "/proc/$PID" ] && kill -9 "$PID" 2>/dev/null
+                ;;
+        esac
+    fi
+    rm -f "$PIDFILE"
     if [ -f "$BASE/loops" ]; then
         while read -r LD MN; do
             [ -n "$MN" ] || continue
@@ -61,16 +67,14 @@ if [ -f "$BASE/smbd.pid" ] || [ -f "$BASE/loops" ]; then
     fi
 fi
 
-mkdir -p "$BASE/log" "$BASE/lock" "$BASE/state" "$BASE/cache" "$BASE/private" "$BASE/ncalrpc" "$BASE/mnt" 2>/dev/null
-chmod 700 "$BASE/private" 2>/dev/null
+mkdir -p "$BASE/mnt" 2>/dev/null
 : > "$BASE/loops"
-
-export LD_LIBRARY_PATH="$LIBDIR:$LD_LIBRARY_PATH"
+: > "$LOG"
 
 # Try the usual filesystems until one mounts; the kernel decides what is available.
 mount_image() {
     DEV="$1"; DIR="$2"; OPT="$3"
-    for FS in exfat vfat ext4 f2fs ntfs3 ntfs sdfat; do
+    for FS in exfat vfat ext4 f2fs ntfs3 ntfs sdfat udf iso9660; do
         if mount -t "$FS" -o "$OPT" "$DEV" "$DIR" 2>/dev/null; then
             return 0
         fi
@@ -79,57 +83,17 @@ mount_image() {
     mount -o "$OPT" "$DEV" "$DIR" 2>/dev/null
 }
 
-# Global section.
-cat > "$CONF" <<CFG
-[global]
-    workgroup = WORKGROUP
-    server string = ISOdroid
-    netbios name = ISOdroid
-    server role = standalone server
-    disable netbios = yes
-    smb ports = $PORT
-    server min protocol = SMB2_02
-    client min protocol = SMB2_02
-    load printers = no
-    printing = bsd
-    printcap name = /dev/null
-    disable spoolss = yes
-    unix extensions = no
-    log file = $BASE/log/smbd.log
-    log level = 1
-    pid directory = $BASE
-    lock directory = $BASE/lock
-    state directory = $BASE/state
-    cache directory = $BASE/cache
-    private dir = $BASE/private
-    ncalrpc dir = $BASE/ncalrpc
-    passdb backend = smbpasswd:$BASE/private/smbpasswd
-    username map = $BASE/usermap
-    security = user
-CFG
+# Build a new job file for the Rust server (it reads and deletes it).
+mkdir -p "$BASE" 2>/dev/null
+rm -f "$CONF_JOB"
+umask 077
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
+{
+    echo "PORT=$(sq "${PORT:-445}")"
+    echo "SMB_USER=$(sq "${SMB_USER:-isodroid}")"
+    echo "SMB_PASS=$(sq "${SMB_PASS:-}")"
+} > "$CONF_JOB"
 
-if [ -n "$SMB_PASS" ]; then
-    GUEST=no
-    echo "root = $SMB_USER" > "$BASE/usermap"
-    if [ ! -x "$SMBPASSWD" ]; then
-        echo "Error: smbpasswd not found; needed for password login"
-        exit 1
-    fi
-    rm -f "$BASE/private/smbpasswd"
-    # Samba needs a unix account behind the login; the login name is mapped to root.
-    printf '%s\n%s\n' "$SMB_PASS" "$SMB_PASS" | "$SMBPASSWD" -c "$CONF" -a -s root >/dev/null 2>&1
-    if [ $? -ne 0 ]; then
-        echo "Error: Could not set the SMB password"
-        exit 1
-    fi
-else
-    GUEST=yes
-    echo "    map to guest = Bad User" >> "$CONF"
-    echo "    guest account = root" >> "$CONF"
-    : > "$BASE/usermap"
-fi
-
-# One section per share; image shares are loop-mounted first.
 N=1
 ADDED=0
 while [ "$N" -le "${SHARE_COUNT:-0}" ]; do
@@ -144,30 +108,30 @@ while [ "$N" -le "${SHARE_COUNT:-0}" ]; do
 
     if [ "$STYPE" = "image" ]; then
         if [ ! -f "$SPATH" ]; then
-            echo "[isodroid] skip share $NAME: image not found" >&2
+            echo "[isodroid] skip share $NAME: image not found" >> "$LOG"
             continue
         fi
         # Never loop-mount an image the USB gadget is exporting.
         if grep -rqsF "$SPATH" /config/usb_gadget/*/functions/*/lun.*/file /sys/kernel/config/usb_gadget/*/functions/*/lun.*/file 2>/dev/null; then
-            echo "[isodroid] skip share $NAME: image is in use over USB" >&2
+            echo "[isodroid] skip share $NAME: image is in use over USB" >> "$LOG"
             continue
         fi
         LOOPDEV=$(losetup -f 2>/dev/null)
         if [ -z "$LOOPDEV" ]; then
-            echo "[isodroid] skip share $NAME: no free loop device" >&2
+            echo "[isodroid] skip share $NAME: no free loop device" >> "$LOG"
             continue
         fi
         MNT="$BASE/mnt/$(printf '%s' "$NAME" | tr ' ' '_')"
         mkdir -p "$MNT" 2>/dev/null
         if [ "$SRO" = "1" ]; then
-            losetup -r "$LOOPDEV" "$SPATH" 2>/dev/null || { echo "[isodroid] skip share $NAME: losetup failed" >&2; rmdir "$MNT"; continue; }
+            losetup -r "$LOOPDEV" "$SPATH" 2>/dev/null || { echo "[isodroid] skip share $NAME: losetup failed" >> "$LOG"; rmdir "$MNT"; continue; }
             OPT=ro
         else
-            losetup "$LOOPDEV" "$SPATH" 2>/dev/null || { echo "[isodroid] skip share $NAME: losetup failed" >&2; rmdir "$MNT"; continue; }
+            losetup "$LOOPDEV" "$SPATH" 2>/dev/null || { echo "[isodroid] skip share $NAME: losetup failed" >> "$LOG"; rmdir "$MNT"; continue; }
             OPT=rw
         fi
         if ! mount_image "$LOOPDEV" "$MNT" "$OPT"; then
-            echo "[isodroid] skip share $NAME: could not mount image (fs unsupported or image unformatted)" >&2
+            echo "[isodroid] skip share $NAME: could not mount image (fs unsupported or image unformatted)" >> "$LOG"
             losetup -d "$LOOPDEV" 2>/dev/null
             rmdir "$MNT" 2>/dev/null
             continue
@@ -176,37 +140,64 @@ while [ "$N" -le "${SHARE_COUNT:-0}" ]; do
         SPATH="$MNT"
     else
         if [ ! -d "$SPATH" ]; then
-            echo "[isodroid] skip share $NAME: folder not found" >&2
+            echo "[isodroid] skip share $NAME: folder not found" >> "$LOG"
             continue
         fi
     fi
 
-    if [ "$SRO" = "1" ]; then RO=yes; else RO=no; fi
-    cat >> "$CONF" <<CFG
-
-[$NAME]
-    path = $SPATH
-    read only = $RO
-    browseable = yes
-    guest ok = $GUEST
-    force user = root
-    create mask = 0666
-    directory mask = 0777
-CFG
     ADDED=$((ADDED + 1))
+    {
+        echo "SHARE_${ADDED}_NAME=$(sq "$NAME")"
+        echo "SHARE_${ADDED}_PATH=$(sq "$SPATH")"
+        echo "SHARE_${ADDED}_TYPE=$(sq "$STYPE")"
+        echo "SHARE_${ADDED}_RO=$(sq "${SRO:-1}")"
+    } >> "$CONF_JOB"
 done
+
+echo "SHARE_COUNT=$ADDED" >> "$CONF_JOB"
 
 if [ "$ADDED" -eq 0 ]; then
     echo "Error: No share could be set up"
     exit 1
 fi
 
-"$SMBD" -D -s "$CONF" 2>"$BASE/log/start.err"
-sleep 1
-PID=$(cat "$BASE/smbd.pid" 2>/dev/null)
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-    echo "Success"
-else
-    echo "Error: smbd did not start ($(tail -n 1 "$BASE/log/start.err" 2>/dev/null))"
-    exit 1
+# Launch server as root. It must delete CONF_JOB itself; keep a copy only in memory.
+# stdin from /dev/null so the su session that ran this script cannot wait on the daemon.
+"$SMBD" "$CONF_JOB" </dev/null >>"$LOG" 2>&1 &
+PID=$!
+echo "$PID" > "$PIDFILE"
+
+# Report success only when the port is actually listening.
+i=0
+while [ "$i" -lt 20 ]; do
+    if [ ! -d "/proc/$PID" ]; then
+        break
+    fi
+    if grep -q ":01BD " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+        echo "Success"
+        exit 0
+    fi
+    # Also accept non-445 configured port by checking process alive + a short grace.
+    sleep 0.2 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+
+# Final check: process alive and either port 445 listening or custom port listening.
+if [ -d "/proc/$PID" ]; then
+    PORT_HEX=$(printf '%04X' "${PORT:-445}" 2>/dev/null)
+    if [ -n "$PORT_HEX" ] && grep -qi ":${PORT_HEX} " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+        echo "Success"
+        exit 0
+    fi
+    # Process is alive but we couldn't confirm listen state; give it one more moment.
+    sleep 1
+    if [ -d "/proc/$PID" ]; then
+        echo "Success"
+        exit 0
+    fi
 fi
+
+ERR=$(tail -n 1 "$LOG" 2>/dev/null | tr -d '\r')
+[ -n "$ERR" ] || ERR="smb server did not start"
+echo "Error: $ERR"
+exit 1

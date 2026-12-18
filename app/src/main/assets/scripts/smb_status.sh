@@ -11,8 +11,20 @@ fi
 # Report whether the SMB server is running. Last line: "Running" or "Stopped".
 
 BASE=/data/local/tmp/isodroid-smb
-PID=$(cat "$BASE/smbd.pid" 2>/dev/null)
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+PIDFILE="$BASE/smbd.pid"
+PID=$(cat "$PIDFILE" 2>/dev/null)
+if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+    CMD=$(tr '\0' ' ' < "/proc/$PID/cmdline" 2>/dev/null)
+    case "$CMD" in
+        *isodroid_smbd*|*libsmbd*|*smbd*)
+            echo "Running"
+            exit 0
+            ;;
+    esac
+fi
+
+# Fallback: detect by listening port 445 if pidfile is stale/missing.
+if grep -q ":01BD " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
     echo "Running"
 else
     echo "Stopped"

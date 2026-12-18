@@ -92,10 +92,13 @@ import com.rodrig20.isodroid.util.IsoLog
 import com.rodrig20.isodroid.utils.getDisplayName
 import com.rodrig20.isodroid.utils.getRealPathFromTreeUri
 import com.rodrig20.isodroid.utils.getRealPathFromURI
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.InternalSerializationApi
 import java.io.File
 
@@ -258,16 +261,21 @@ fun App() {
         var isToggling by remember { mutableStateOf(false) }
 
         // Enables the gadget and surfaces failures in the UI.
+        // showSnackbar suspends until the message is dismissed, and never times out while
+        // no SnackbarHost is on screen (e.g. in Settings). It is launched on the side so
+        // the isToggling lock is never held hostage by a snackbar.
+        fun notify(message: String) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+        }
+
         suspend fun enableGadget(): Boolean {
             val result = rootManager.turnOnApp()
             if (result.startsWith("Error")) {
-                snackbarHostState.showSnackbar(result)
+                notify(result)
                 return false
             }
             if (result.contains("waiting-host")) {
-                snackbarHostState.showSnackbar(
-                    "Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)"
-                )
+                notify("Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)")
             }
             return true
         }
@@ -285,7 +293,7 @@ fun App() {
                 IsoLog.i("auto disabling gadget (no active USB items)")
                 val result = rootManager.turnOffApp()
                 if (result.startsWith("Error")) {
-                    snackbarHostState.showSnackbar(result)
+                    notify(result)
                 }
             }
         }
@@ -633,8 +641,18 @@ fun HomeScreen(
                                     if (item.network) {
                                         coroutineScope.launch {
                                             smbBusy = true
-                                            val error = imageSharing.setShared(item, on)
-                                            smbBusy = false
+                                            // finally: a failure or cancellation must never leave the lock on.
+                                            val error = try {
+                                                withTimeout(60_000) { imageSharing.setShared(item, on) }
+                                            } catch (_: TimeoutCancellationException) {
+                                                "Error: SMB server did not respond"
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                "Error: ${e.message ?: "SMB sharing failed"}"
+                                            } finally {
+                                                smbBusy = false
+                                            }
                                             if (error != null) snackbarHostState.showSnackbar(error)
                                         }
                                     } else {
@@ -643,7 +661,9 @@ fun HomeScreen(
                                 },
                                 // Enabled even with the gadget off: mounting
                                 // turns the gadget on automatically.
-                                enabled = !isToggling && !smbBusy
+                                // SMB rows only wait on the SMB lock; the USB gadget lock
+                                // must not freeze them (and vice versa).
+                                enabled = if (item.network) !smbBusy else !isToggling && !smbBusy
                             )
                         }
                     }
