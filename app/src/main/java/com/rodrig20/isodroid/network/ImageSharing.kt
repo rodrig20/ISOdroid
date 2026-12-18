@@ -2,6 +2,8 @@
 
 package com.rodrig20.isodroid.network
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.models.DiskItem
@@ -54,46 +56,73 @@ class SmbImageSharing(context: Context, rootManager: RootManager) {
 
     val configFlow get() = settings.configFlow
 
+    private companion object {
+        // Partilhados por todas as instâncias: os pedidos ficam em fila em vez de bloquear a UI.
+        val configLock = Mutex()   // rápido: editar a lista de shares
+        val serverLock = Mutex()   // lento: (re)iniciar o servidor SMB
+        var lastApplied: List<SmbShare>? = null
+    }
+
     /** Returns null on success, or an error message to show to the person. */
+        /** Returns null on success, or an error message to show to the person. */
     suspend fun setShared(item: DiskItem, shared: Boolean): String? {
         val path = item.smbSharePath() ?: return "Error: Path unknown"
         val shareType = item.smbShareType()
         if (shared) settings.ensureCredentials()
-        val config = settings.configFlow.first()
 
-        val shares = if (shared) {
-            if (config.isSharePresent(path, shareType)) config.shares
-            else config.shares + SmbShare(
-                name = uniqueName(config, item.name.ifEmpty { File(path).name }),
-                path = path,
-                type = shareType,
-                readOnly = item.smbDefaultReadOnly()
-            )
-        } else {
-            config.shares.filterNot { it.type == shareType && it.path == path }
-        }
-        settings.setShares(shares)
-
-        val running = manager.isRunning()
-        if (running) manager.stop()
-        if (shares.isEmpty()) return null
-
-        // Sharing turns the server on (like mounting turns the USB gadget on);
-        // un-sharing only restarts it if it was already running.
-        if (shared || running) {
-            val result = manager.start(config.copy(shares = shares))
-            if (result != "Success") {
-                // Roll the share back so the switch returns to "off" together with the
-                // error, instead of showing "on" for a server that never came up.
-                if (shared) {
-                    settings.setShares(config.shares)
-                    // Other shares were serving before this attempt: bring them back.
-                    if (running && config.shares.isNotEmpty()) manager.start(config)
-                }
-                return result
+        // 1) Rápido: atualiza a lista já, para o switch mudar logo.
+        configLock.withLock {
+            val config = settings.configFlow.first()
+            val shares = if (shared) {
+                if (config.isSharePresent(path, shareType)) config.shares
+                else config.shares + SmbShare(
+                    name = uniqueName(config, item.name.ifEmpty { File(path).name }),
+                    path = path,
+                    type = shareType,
+                    readOnly = item.smbDefaultReadOnly()
+                )
+            } else {
+                config.shares.filterNot { it.type == shareType && it.path == path }
             }
+            settings.setShares(shares)
         }
-        return null
+
+        // 2) Lento: aplica ao servidor, um de cada vez. Lê a lista mais recente,
+        //    por isso mudanças feitas enquanto esperava já vão incluídas.
+        return serverLock.withLock {
+            val config = settings.configFlow.first()
+            val running = manager.isRunning()
+
+            if (config.shares.isEmpty()) {
+                if (running) manager.stop()
+                lastApplied = null
+                return@withLock null
+            }
+            if (!shared && !running) return@withLock null
+            // Já aplicado por um pedido anterior da fila: não reiniciar outra vez.
+            if (running && lastApplied == config.shares) return@withLock null
+
+            // Sem manager.stop() antes: o smb_start.sh já pára a instância anterior.
+            val result = manager.start(config)
+            if (result == "Success") {
+                lastApplied = config.shares
+                return@withLock null
+            }
+
+            lastApplied = null
+            if (shared) {
+                // Desfaz só esta share (sem mexer nas que outros toggles tenham adicionado).
+                configLock.withLock {
+                    val cur = settings.configFlow.first()
+                    settings.setShares(cur.shares.filterNot { it.type == shareType && it.path == path })
+                }
+                val rest = settings.configFlow.first()
+                if (running && rest.shares.isNotEmpty()) {
+                    if (manager.start(rest) == "Success") lastApplied = rest.shares
+                }
+            }
+            result
+        }
     }
 
     private fun uniqueName(config: SmbConfig, base: String): String {

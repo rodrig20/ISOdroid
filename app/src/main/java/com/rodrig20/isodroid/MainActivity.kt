@@ -324,6 +324,7 @@ fun App() {
                 rootManager = rootManager,
                 onNavigateToSettings = { currentScreen = Screen.Settings }
             )
+
             is Screen.Settings -> SettingsScreen(
                 onNavigateBack = { currentScreen = Screen.Home },
                 rootManager = rootManager,
@@ -345,12 +346,12 @@ fun NotRootedScreen() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-                    Text(
-                        text = "Root access is required to use this application.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface, // Explicitly set color
-                        modifier = Modifier.padding(16.dp)
-                    )
+        Text(
+            text = "Root access is required to use this application.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface, // Explicitly set color
+            modifier = Modifier.padding(16.dp)
+        )
         Button(onClick = { (context as? Activity)?.finish() }) {
             Text("Exit")
         }
@@ -380,7 +381,9 @@ fun HomeScreen(
     val imageSharing = remember { SmbImageSharing(context, rootManager) }
     val smbConfig by imageSharing.configFlow.collectAsState(initial = SmbConfig())
     val smbManager = remember { SmbManager(context, rootManager) }
-    var smbBusy by remember { mutableStateOf(false) }
+    // antes: var smbBusy by remember { mutableStateOf(false) }
+    var smbBusyCount by remember { mutableStateOf(0) }
+    val smbBusy = smbBusyCount > 0
     var smbRunning by remember { mutableStateOf(false) }
     var smbAddresses by remember { mutableStateOf(emptyList<String>()) }
     val isGadgetEnabled by rootManager.isAppEnabledFlow.collectAsState()
@@ -424,14 +427,21 @@ fun HomeScreen(
     ) { paddingValues ->
         LazyColumn(modifier = Modifier.padding(paddingValues)) {
             item {
-                val usbColor = if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                val smbColor = if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val usbColor =
+                    if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val smbColor =
+                    if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Usb, contentDescription = null, tint = usbColor, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Usb,
+                            contentDescription = null,
+                            tint = usbColor,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "USB ${if (isGadgetEnabled) "active" else "inactive"} · $activeUsbCount ${if (activeUsbCount == 1) "LUN in use" else "LUNs in use"}",
@@ -440,14 +450,25 @@ fun HomeScreen(
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lan, contentDescription = null, tint = smbColor, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Lan,
+                            contentDescription = null,
+                            tint = smbColor,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = buildString {
                                 append("SMB ${if (smbRunning) "running" else "stopped"} · $activeSmbCount ${if (activeSmbCount == 1) "share" else "shares"}")
                                 if (smbRunning) {
                                     append(" · ")
-                                    append(if (smbAddresses.isEmpty()) "no IP" else smbAddresses.joinToString(", ") { "smb://${it.substringBefore(" (")}" })
+                                    append(if (smbAddresses.isEmpty()) "no IP" else smbAddresses.joinToString(", ") {
+                                        "smb://${
+                                            it.substringBefore(
+                                                " ("
+                                            )
+                                        }"
+                                    })
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -546,14 +567,18 @@ fun HomeScreen(
                         }
                     }
                 }
-                val sharing = if (item.network) smbConfig.isSharePresent(item.smbSharePath(), item.smbShareType()) else item.isActive
+                val sharing = if (item.network) smbConfig.isSharePresent(
+                    item.smbSharePath(),
+                    item.smbShareType()
+                ) else item.isActive
                 val typeIcon = when {
                     item.mode.equals("Folder", ignoreCase = true) -> Icons.Default.Folder
                     item.mode.equals("Disk", ignoreCase = true) -> Icons.Default.Storage
                     else -> Icons.Default.Album
                 }
                 val transportIcon = if (item.network) Icons.Default.Lan else Icons.Default.Usb
-                val iconTint = if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val iconTint =
+                    if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 val transportLabel = if (item.network) "Network (SMB)" else "USB"
                 val summaryText = buildList {
                     val displayPath = when {
@@ -640,10 +665,9 @@ fun HomeScreen(
                                 onCheckedChange = { on ->
                                     if (item.network) {
                                         coroutineScope.launch {
-                                            smbBusy = true
-                                            // finally: a failure or cancellation must never leave the lock on.
+                                            smbBusyCount++
                                             val error = try {
-                                                withTimeout(60_000) { imageSharing.setShared(item, on) }
+                                                withTimeout(120_000) { imageSharing.setShared(item, on) }
                                             } catch (_: TimeoutCancellationException) {
                                                 "Error: SMB server did not respond"
                                             } catch (e: CancellationException) {
@@ -651,7 +675,7 @@ fun HomeScreen(
                                             } catch (e: Exception) {
                                                 "Error: ${e.message ?: "SMB sharing failed"}"
                                             } finally {
-                                                smbBusy = false
+                                                smbBusyCount--
                                             }
                                             if (error != null) snackbarHostState.showSnackbar(error)
                                         }
@@ -663,7 +687,8 @@ fun HomeScreen(
                                 // turns the gadget on automatically.
                                 // SMB rows only wait on the SMB lock; the USB gadget lock
                                 // must not freeze them (and vice versa).
-                                enabled = if (item.network) !smbBusy else !isToggling && !smbBusy
+                                // antes: enabled = if (item.network) !smbBusy else !isToggling && !smbBusy
+                                enabled = if (item.network) true else !isToggling
                             )
                         }
                     }
@@ -733,7 +758,8 @@ fun HomeScreen(
         // Per-LUN settings: read-only and CD-ROM flags.
         itemPendingConfig?.let { pending ->
             val live = itemList.find { it.id == pending.id } ?: pending
-            val liveShared = if (live.network) smbConfig.isSharePresent(live.smbSharePath(), live.smbShareType()) else live.isActive
+            val liveShared =
+                if (live.network) smbConfig.isSharePresent(live.smbSharePath(), live.smbShareType()) else live.isActive
             val editable = !liveShared
             val roEffective = live.cdrom || live.effectiveReadOnly()
             // Display name draft: applied on Done. Renaming never touches
@@ -924,7 +950,7 @@ fun HomeScreen(
         if (showDialog) {
             AddItemDialog(
                 rootManager = rootManager,
-                onDismiss = { showDialog = false},
+                onDismiss = { showDialog = false },
                 onItemAction = { newItem ->
                     // Add the new item to the repository
                     coroutineScope.launch {
