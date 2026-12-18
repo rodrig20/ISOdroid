@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.InternalSerializationApi
 import java.io.BufferedReader
+import java.io.File
 import java.io.DataOutputStream
 import java.io.InputStreamReader
 import java.util.zip.CRC32
@@ -20,6 +21,9 @@ import java.util.zip.CRC32
 /** Escape a value so it stays one literal shell argument. */
 private fun shellQuote(value: String): String =
     "'" + value.replace("'", "'\"'\"'") + "'"
+
+internal fun parseResultLine(output: String): String =
+    output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.lastOrNull() ?: ""
 
 /**
  * Root manager class that handles all operations requiring root access
@@ -118,6 +122,10 @@ class RootManager(context: Context) {
         val maxDevices = getMaxDevices()
         // USB identity shown to the host (empty fields keep Android defaults).
         val identity = SettingsRepository(appContext).usbIdentityFlow.first()
+        IsoLog.i(
+            "turnOnApp: start maxDevices=$maxDevices " +
+                "identity=[manufacturer=${identity.manufacturer.isNotBlank()} product=${identity.product.isNotBlank()} serial=${identity.serial.isNotBlank()}]"
+        )
 
         // Scripts print a single trailing status line ("Success..." / "Error: ..."); parse the last non-blank line.
         val result = resultLine(
@@ -148,6 +156,7 @@ class RootManager(context: Context) {
         }
         _isAppEnabled.value = false
         IsoLog.e("turnOnApp: failed -> ${result.ifBlank { "Error: Could not enable USB gadget" }}, ${linkStatus()}")
+        logFailureContext("turnOnApp")
         return result.ifBlank { "Error: Could not enable USB gadget" }
     }
 
@@ -171,8 +180,7 @@ class RootManager(context: Context) {
      * Every script prints its result ("Success..." / "Error: ..." / "true" /
      * "false" / "VALID_...") as the last non-blank line.
      */
-    fun resultLine(output: String): String =
-        output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.lastOrNull() ?: ""
+    fun resultLine(output: String): String = parseResultLine(output)
 
     /**
      * Mounts a file (ISO or disk image) to a LUN for USB mass storage
@@ -215,6 +223,7 @@ class RootManager(context: Context) {
 
         val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg)))
         IsoLog.i("mount: mode=$mode cdrom=$cdrom ro=${roArg.ifEmpty { "auto" }} -> $result")
+        if (result.startsWith("Error")) logFailureContext("mountItem")
         return result
     }
 
@@ -484,15 +493,158 @@ class RootManager(context: Context) {
     suspend fun logRootEnvironment() {
         if (!isRooted) return
         IsoLog.i("env: kernel=${unameRelease()} ${linkStatus()}")
+        IsoLog.i("env: gadgetCaps=${gadgetCapabilitySummary()}")
         // Both probes log their own results; probing LUNs uses a throwaway
         // unbound function instance, so it is safe to run while the gadget is on.
         probeMaxLuns()
         probeFsTools()
     }
 
+    /**
+     * Collects a human-readable debug report for bug reports. It includes
+     * device/app identity and read-only capability probes (what works / what
+     * doesn't) so issues can be diagnosed without reproducing locally.
+     */
+    suspend fun collectDebugReport(): String {
+        val appVersion = try {
+            val p = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong()
+            "${p.versionName ?: "unknown"} ($code)"
+        } catch (_: Exception) {
+            "unknown"
+        }
+        val androidVersion = android.os.Build.VERSION.RELEASE ?: "unknown"
+        val sdk = android.os.Build.VERSION.SDK_INT
+        val device = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+            .filter { !it.isNullOrBlank() }.joinToString(" ")
+            .ifBlank { android.os.Build.DEVICE ?: "unknown" }
+        val buildId = android.os.Build.DISPLAY ?: "unknown"
+        val fingerprint = android.os.Build.FINGERPRINT ?: "unknown"
+        val kernel = unameAll()
+        val rooted = isRooted
+        val gadgetStatus = if (rooted) resultLine(runScriptAsRoot("check_gadget_status.sh")).ifBlank { "unknown" } else "skipped (not rooted)"
+        val link = if (rooted) linkStatus() else "skipped (not rooted)"
+        val caps = gadgetCapabilitySummary()
+        val maxLuns = if (rooted) probeMaxLuns() else "skipped (not rooted)"
+        val fsTools = if (rooted) probeFsTools() else "skipped (not rooted)"
+        val charging = if (rooted) resultLine(runScriptAsRoot("get_charging_state.sh")).ifBlank { "unknown" } else "skipped (not rooted)"
+        val usbProps = usbSystemProperties()
+        val modules = if (rooted) kernelModuleSummary() else "skipped (not rooted)"
+        val gadgetDetail = if (rooted) gadgetDetailSummary() else "skipped (not rooted)"
+
+        val report = buildString {
+            appendLine("ISOdroid debug report")
+            appendLine("generatedAtUtc=${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())}")
+            appendLine("appVersion=$appVersion")
+            appendLine("package=${appContext.packageName}")
+            appendLine("android=$androidVersion (sdk=$sdk)")
+            appendLine("device=$device")
+            appendLine("build=$buildId")
+            appendLine("fingerprint=$fingerprint")
+            appendLine("kernel=$kernel")
+            appendLine("rooted=$rooted")
+            appendLine("gadgetStatus=$gadgetStatus")
+            appendLine("link=$link")
+            appendLine("gadgetCaps=$caps")
+            appendLine("maxLuns=$maxLuns")
+            appendLine("fsTools=$fsTools")
+            appendLine("chargingState=$charging")
+            appendLine("maxDevicesSetting=${getMaxDevices()}")
+            appendLine("usbProps=$usbProps")
+            appendLine("modules=$modules")
+            appendLine("gadgetDetail=$gadgetDetail")
+        }.trimEnd()
+        IsoLog.i("debug report:\n$report")
+        return report
+    }
+
+    /** Collects debug report plus the in-app execution log into one exportable blob. */
+    suspend fun collectExecutionLogReport(): String {
+        val report = collectDebugReport()
+        val log = IsoLog.dump()
+        return buildString {
+            appendLine(report)
+            appendLine()
+            appendLine("=== execution log (in-app ring buffer, newest last) ===")
+            appendLine("bufferedEntries=${IsoLog.bufferedCount()}")
+            appendLine(if (log.isBlank()) "(no log entries captured)" else log)
+        }.trimEnd()
+    }
+
+    /** Writes the execution log report to cache and returns a shareable content URI. */
+    /**
+     * Read-only summary of gadget capabilities: configfs presence, gadget path,
+     * available functions, mass_storage support, and UDCs. Never mutates state.
+     */
+    private suspend fun gadgetCapabilitySummary(): String {
+        if (!isRooted) return "skipped (not rooted)"
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("caps")).trim().ifEmpty { "unavailable" }
+    }
+
+    /** Extra device/kernel/USB details useful in bug reports (read-only). */
+    private suspend fun usbSystemProperties(): String {
+        val keys = listOf(
+            "sys.usb.config",
+            "sys.usb.state",
+            "sys.usb.controller",
+            "persist.sys.usb.config",
+            "ro.boot.usbcontroller",
+            "ro.serialno",
+            "ro.boot.serialno",
+            "ro.product.manufacturer",
+            "ro.product.model",
+            "ro.product.device",
+            "ro.build.fingerprint",
+            "ro.boot.selinux",
+        )
+        val props = keys.map { k -> "$k=${getSystemProp(k)}" }
+        val selinux = if (isRooted) runAsRootForChecking(listOf("getenforce 2>/dev/null || echo unknown")).trim().ifEmpty { "unknown" } else "skipped (not rooted)"
+        return (props + "selinux=$selinux").joinToString(" ")
+    }
+
+    private fun getSystemProp(key: String): String = try {
+        val p = Runtime.getRuntime().exec(arrayOf("getprop", key))
+        val v = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor()
+        v.ifEmpty { "(empty)" }
+    } catch (_: Exception) {
+        "(unavailable)"
+    }
+
+    private suspend fun kernelModuleSummary(): String {
+        if (!isRooted) return "skipped (not rooted)"
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("modules")).trim().ifEmpty { "unavailable" }
+    }
+
+    /** Detailed gadget/LUN/UDC snapshot (read-only). */
+    private suspend fun gadgetDetailSummary(): String {
+        if (!isRooted) return "skipped (not rooted)"
+        return runScriptAsRoot("collect_gadget_diag.sh", listOf("detail")).trim().ifEmpty { "unavailable" }
+    }
+
+    /**
+     * Logs extra read-only context after a failure so bug reports show why a
+     * specific action failed (capabilities, UDC/link state, recent dmesg).
+     */
+    private suspend fun logFailureContext(operation: String) {
+        if (!isRooted) return
+        IsoLog.w("failureContext($operation): ${linkStatus()}")
+        IsoLog.w("failureContext($operation): caps=${gadgetCapabilitySummary()}")
+        val dmesg = runAsRootForChecking(
+            listOf("dmesg 2>/dev/null | grep -iE 'mass_storage|usb_f_mass|configfs|gadget|udc|function' | tail -n 20 | tr '\\n' '|' | cut -c1-800")
+        ).trim()
+        IsoLog.w("failureContext($operation): dmesg=${dmesg.ifEmpty { "none" }}")
+    }
+
     /** Kernel release string, or "unknown" when it cannot be read. */
     private suspend fun unameRelease(): String =
         runAsRootForChecking(listOf("uname -r")).trim().ifEmpty { "unknown" }
+
+    /** Full uname line for bug reports. */
+    private suspend fun unameAll(): String {
+        val all = runAsRootForChecking(listOf("uname -a 2>/dev/null || uname -r 2>/dev/null || echo unknown")).trim()
+        return all.ifEmpty { "unknown" }
+    }
 
     /**
      * One-line description of the USB link: where ConfigFS is mounted, which
@@ -568,8 +720,10 @@ class RootManager(context: Context) {
 
             // Keep the script path as its own argv[0]; joining it with a
             // pre-quoted arg string would glue them together into one token.
+            // Redirect stderr into stdout so ordering is preserved and stderr
+            // diagnostics never "win" as the trailing status line.
             val fullCommand = (listOf(tempScript.absolutePath) + args)
-                .joinToString(" ") { shellQuote(it) }
+                .joinToString(" ") { shellQuote(it) } + " 2>&1"
 
             IsoLog.d(
                 "script $scriptName: start ${scriptFingerprint(fullContent)} " +

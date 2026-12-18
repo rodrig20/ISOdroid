@@ -14,6 +14,8 @@ case "$MAX_INDEX" in
 esac
 
 gadget_locate || exit 1
+gadget_log "mount: mode=$MODE cdrom=$ARG_CDROM ro=$ARG_RO maxIndex=$MAX_INDEX file='$FILE_PATH' backing='${ACTUAL_FILE_PATH:-$FILE_PATH}' udc=${UDC_NAME:-none} bound=$(gadget_is_bound && echo yes || echo no)"
+
 
 # Never configure LUNs on an unbound gadget (invisible to the host).
 if ! gadget_is_bound; then

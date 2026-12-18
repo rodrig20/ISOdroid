@@ -51,8 +51,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.rodrig20.isodroid.data.SettingsRepository
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.rodrig20.isodroid.data.UsbIdentity
+import com.rodrig20.isodroid.util.IsoLog
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Settings screen in the conventional Preferences style: section headers
@@ -117,6 +123,32 @@ fun SettingsScreen(
     // Kernel LUN probe state.
     var isProbing by remember { mutableStateOf(false) }
     var probedMax by remember { mutableStateOf<Int?>(null) }
+    // Full diagnostic log: debug report first, then the in-app execution log.
+    var isSavingLog by remember { mutableStateOf(false) }
+    var pendingSaveLog by remember { mutableStateOf<String?>(null) }
+
+    val saveLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val content = pendingSaveLog
+        pendingSaveLog = null
+        if (uri == null || content == null) {
+            isSavingLog = false
+            return@rememberLauncherForActivityResult
+        }
+        coroutineScope.launch {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray())
+                } ?: throw IllegalStateException("Could not open destination")
+                snackbarHostState.showSnackbar("Log saved")
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar("Error: Could not save log")
+            } finally {
+                isSavingLog = false
+            }
+        }
+    }
 
     // Initialize the charging state when the screen is created
     LaunchedEffect(Unit) {
@@ -230,6 +262,29 @@ fun SettingsScreen(
             )
 
             com.rodrig20.isodroid.network.SmbSettingsSection(rootManager, snackbarHostState)
+            Divider()
+            SectionHeader("Debug")
+            PreferenceRow(
+                title = "Save debug log",
+                summary = "Saves one .txt: debug report (device/kernel/gadget) + full execution log",
+                enabled = !isSavingLog,
+                onClick = {
+                    if (isSavingLog) return@PreferenceRow
+                    isSavingLog = true
+                    coroutineScope.launch {
+                        try {
+                            val content = rootManager.collectExecutionLogReport()
+                            pendingSaveLog = content
+                            val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                            saveLogLauncher.launch("isodroid-log-$ts.txt")
+                        } catch (e: Exception) {
+                            pendingSaveLog = null
+                            isSavingLog = false
+                            snackbarHostState.showSnackbar("Error: Could not collect log")
+                        }
+                    }
+                }
+            )
         }
 
         // LUN limit editor dialog.

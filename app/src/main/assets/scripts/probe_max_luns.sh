@@ -2,6 +2,7 @@
 # Probe the kernel's max LUN count without disturbing the live gadget; it creates a throwaway unbound probe and reports "Success:<max>" or "Error: ...".
 
 gadget_locate || exit 1
+gadget_log "probe_max_luns: gadget=$(basename "$G_DIR")"
 
 PROBE_NAME="mass_storage.probe"
 PROBE_PATH="$G_DIR/functions/$PROBE_NAME"
