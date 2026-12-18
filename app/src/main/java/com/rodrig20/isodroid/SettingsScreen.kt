@@ -266,7 +266,7 @@ fun SettingsScreen(
             SectionHeader("Debug")
             PreferenceRow(
                 title = "Save debug log",
-                summary = "Saves one .txt: debug report (device/kernel/gadget) + full execution log",
+                summary = "Saves one .txt: debug report (device/kernel/gadget/SMB) + full execution log",
                 enabled = !isSavingLog,
                 onClick = {
                     if (isSavingLog) return@PreferenceRow
