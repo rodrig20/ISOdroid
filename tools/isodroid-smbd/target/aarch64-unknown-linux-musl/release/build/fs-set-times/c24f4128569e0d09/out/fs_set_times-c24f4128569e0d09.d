@@ -1,0 +1,9 @@
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/fs-set-times/c24f4128569e0d09/out/fs_set_times-c24f4128569e0d09.d: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/set_times.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/system_time_spec.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/fs-set-times/c24f4128569e0d09/out/libfs_set_times-c24f4128569e0d09.rlib: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/set_times.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/system_time_spec.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/fs-set-times/c24f4128569e0d09/out/libfs_set_times-c24f4128569e0d09.rmeta: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/set_times.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/system_time_spec.rs
+
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/lib.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/set_times.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.4/src/system_time_spec.rs:

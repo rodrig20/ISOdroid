@@ -1,0 +1,11 @@
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/inout/18e8d5119373120e/out/inout-18e8d5119373120e.d: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/errors.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout_buf.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/reserved.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/inout/18e8d5119373120e/out/libinout-18e8d5119373120e.rlib: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/errors.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout_buf.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/reserved.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/inout/18e8d5119373120e/out/libinout-18e8d5119373120e.rmeta: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/errors.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout_buf.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/reserved.rs
+
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/lib.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/errors.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/inout_buf.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/inout-0.2.6/src/reserved.rs:

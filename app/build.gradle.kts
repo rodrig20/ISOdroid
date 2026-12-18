@@ -83,6 +83,13 @@ android {
         jvmTarget = "11"
     }
 
+    packaging {
+        jniLibs {
+            // smbd ships as libsmbd.so and must be extracted to disk to run as root.
+            useLegacyPackaging = true
+        }
+    }
+
     buildFeatures {
         compose = true
     }

@@ -1,0 +1,2 @@
+# Root scripts run on Android: CRLF breaks the shebang.
+*.sh text eol=lf

@@ -14,6 +14,8 @@
 .cxx
 local.properties
 
+debug.keystore
+
 *.jks
 # Fixed debug keystore for debug/PR builds (stable signature). NOT the release key.
 !debug.keystore.jks

@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,18 +19,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -70,15 +81,24 @@ import com.rodrig20.isodroid.data.DiskItemRepository
 import com.rodrig20.isodroid.data.SettingsRepository
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.models.DiskItem
+import com.rodrig20.isodroid.network.SmbConfig
+import com.rodrig20.isodroid.network.SmbImageSharing
+import com.rodrig20.isodroid.network.SmbManager
+import com.rodrig20.isodroid.network.isSharePresent
+import com.rodrig20.isodroid.network.smbSharePath
+import com.rodrig20.isodroid.network.smbShareType
 import com.rodrig20.isodroid.ui.theme.ISOdroidTheme
 import com.rodrig20.isodroid.util.IsoLog
 import com.rodrig20.isodroid.utils.getDisplayName
 import com.rodrig20.isodroid.utils.getRealPathFromTreeUri
 import com.rodrig20.isodroid.utils.getRealPathFromURI
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.InternalSerializationApi
 import java.io.File
 
@@ -237,24 +257,52 @@ fun App() {
         // Render appropriate screen based on navigation state
         // Shared snackbar state so enable/disable errors surface in the UI instead of failing silently.
         val snackbarHostState = remember { SnackbarHostState() }
-        // While a turn on/off script runs, lock the toggle with a
-        // progress bar so taps feel answered immediately.
+        // While a turn on/off script runs, block mount/eject actions.
         var isToggling by remember { mutableStateOf(false) }
 
-        // Enables the gadget and surfaces failures in the UI. Shared by the
-        // gadget switch and the auto-enable done when mounting the first item.
+        // Enables the gadget and surfaces failures in the UI.
+        // showSnackbar suspends until the message is dismissed, and never times out while
+        // no SnackbarHost is on screen (e.g. in Settings). It is launched on the side so
+        // the isToggling lock is never held hostage by a snackbar.
+        fun notify(message: String) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+        }
+
         suspend fun enableGadget(): Boolean {
             val result = rootManager.turnOnApp()
             if (result.startsWith("Error")) {
-                snackbarHostState.showSnackbar(result)
+                notify(result)
                 return false
             }
             if (result.contains("waiting-host")) {
-                snackbarHostState.showSnackbar(
-                    "Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)"
-                )
+                notify("Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)")
             }
             return true
+        }
+
+        // Gadget follows USB shares: on when any USB item is active, off otherwise.
+        suspend fun syncGadgetWithUsbItems() {
+            val items = diskItemRepository.diskItems.first()
+            val anyUsbActive = items.any { !it.network && it.isActive }
+            if (anyUsbActive) {
+                if (!rootManager.isAppEnabledFlow.value) {
+                    IsoLog.i("auto enabling gadget (active USB item present)")
+                    enableGadget()
+                }
+            } else if (rootManager.isAppEnabledFlow.value) {
+                IsoLog.i("auto disabling gadget (no active USB items)")
+                val result = rootManager.turnOffApp()
+                if (result.startsWith("Error")) {
+                    notify(result)
+                }
+            }
+        }
+
+        // Reconcile once on load so a stale gadget state doesn't linger.
+        LaunchedEffect(isRooted, isLoading) {
+            if (!isLoading && isRooted) {
+                syncGadgetWithUsbItems()
+            }
         }
 
         when (currentScreen) {
@@ -262,51 +310,12 @@ fun App() {
                 isAppEnabled = isAppEnabled,
                 snackbarHostState = snackbarHostState,
                 isToggling = isToggling,
-                onAppEnabledChange = { enabled ->
-                    // Handle app enable/disable actions
+                onSyncGadget = {
                     if (isToggling) return@HomeScreen
-                    IsoLog.i("user toggled gadget: enabled=$enabled")
                     isToggling = true
                     coroutineScope.launch {
                         try {
-                            if (enabled) {
-                                enableGadget()
-                            } else {
-                                val result = rootManager.turnOffApp()
-                                if (result.startsWith("Error")) {
-                                    snackbarHostState.showSnackbar(result)
-                                }
-
-                                // Eject all active disk items when disabling the app
-                                val diskItems = diskItemRepository.diskItems.first()
-                                val itemsToEject = mutableListOf<String>()
-
-                                for (item in diskItems) {
-                                    if (item.isActive && item.lunId != null) {
-                                        diskItemRepository.updateDiskItem(
-                                            item.copy(isActive = false, lunId = null)
-                                        )
-                                        itemsToEject.add(item.lunId)
-                                    }
-                                }
-
-                                for (lunId in itemsToEject) {
-                                    rootManager.ejectItem(lunId)
-                                }
-                            }
-                        } finally {
-                            isToggling = false
-                        }
-                    }
-                },
-                onEnsureGadgetEnabled = {
-                    if (isToggling) {
-                        false
-                    } else {
-                        isToggling = true
-                        try {
-                            IsoLog.i("auto enabling gadget before first mount")
-                            enableGadget()
+                            syncGadgetWithUsbItems()
                         } finally {
                             isToggling = false
                         }
@@ -315,6 +324,7 @@ fun App() {
                 rootManager = rootManager,
                 onNavigateToSettings = { currentScreen = Screen.Settings }
             )
+
             is Screen.Settings -> SettingsScreen(
                 onNavigateBack = { currentScreen = Screen.Home },
                 rootManager = rootManager,
@@ -336,12 +346,12 @@ fun NotRootedScreen() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-                    Text(
-                        text = "Root access is required to use this application.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface, // Explicitly set color
-                        modifier = Modifier.padding(16.dp)
-                    )
+        Text(
+            text = "Root access is required to use this application.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface, // Explicitly set color
+            modifier = Modifier.padding(16.dp)
+        )
         Button(onClick = { (context as? Activity)?.finish() }) {
             Text("Exit")
         }
@@ -350,24 +360,33 @@ fun NotRootedScreen() {
 
 /**
  * Home screen of the application
- * Displays the app enabler card and list of disk items
+ * Displays the list of disk items. USB gadget state is automatic: on when any USB item is active.
  */
 @OptIn(ExperimentalMaterial3Api::class, InternalSerializationApi::class)
 @Composable
 fun HomeScreen(
-    isAppEnabled: Boolean, // Whether the USB gadget is currently enabled
-    onAppEnabledChange: (Boolean) -> Unit, // Callback for changing the USB gadget state
+    isAppEnabled: Boolean, // Kept for preview/compat; USB state is driven by active USB items
     rootManager: RootManager, // Manager for root operations
     onNavigateToSettings: () -> Unit, // Callback for navigating to settings
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    isToggling: Boolean = false, // A turn on/off script is running
-    // Turns the gadget on when a mount needs it (false = failed).
-    onEnsureGadgetEnabled: suspend () -> Boolean = { false }
+    isToggling: Boolean = false, // A gadget on/off script is running
+    // Reconciles gadget state with active USB items.
+    onSyncGadget: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val diskItemRepository = remember { DiskItemRepository(context) }
     // Observe disk items from the repository
     val itemList by diskItemRepository.diskItems.collectAsState(initial = emptyList())
+    // Network (SMB) sharing: which images are shared, and a lock while the server applies a change.
+    val imageSharing = remember { SmbImageSharing(context, rootManager) }
+    val smbConfig by imageSharing.configFlow.collectAsState(initial = SmbConfig())
+    val smbManager = remember { SmbManager(context, rootManager) }
+    // antes: var smbBusy by remember { mutableStateOf(false) }
+    var smbBusyCount by remember { mutableStateOf(0) }
+    val smbBusy = smbBusyCount > 0
+    var smbRunning by remember { mutableStateOf(false) }
+    var smbAddresses by remember { mutableStateOf(emptyList<String>()) }
+    val isGadgetEnabled by rootManager.isAppEnabledFlow.collectAsState()
     var showDialog by remember { mutableStateOf(false) }
     // Disk item whose FAT32 creation failed for being too small: offer
     // fallback formats (null = no dialog).
@@ -379,6 +398,14 @@ fun HomeScreen(
     // Checked inside the dialog: also delete the file from storage.
     var deleteFileToo by remember(itemPendingRemove) { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(smbBusy, smbConfig.shares) {
+        smbRunning = smbManager.isRunning()
+        smbAddresses = if (smbRunning) smbManager.localAddresses() else emptyList()
+    }
+
+    val activeUsbCount = itemList.count { !it.network && it.isActive }
+    val activeSmbCount = smbConfig.shares.size
 
     Scaffold(
         topBar = {
@@ -399,29 +426,63 @@ fun HomeScreen(
         }
     ) { paddingValues ->
         LazyColumn(modifier = Modifier.padding(paddingValues)) {
-            item { SectionHeader("USB gadget") }
             item {
-                PreferenceRow(
-                    title = "Enable USB gadget",
-                    summary = if (isToggling) "Applying USB change..."
-                    else if (isAppEnabled) "Phone presents its LUNs to the PC"
-                    else "Turn the phone into a USB drive",
-                    enabled = rootManager.isRooted && !isToggling,
-                    trailing = {
-                        Switch(
-                            checked = isAppEnabled,
-                            onCheckedChange = onAppEnabledChange,
-                            enabled = rootManager.isRooted && !isToggling
+                val usbColor =
+                    if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val smbColor =
+                    if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Usb,
+                            contentDescription = null,
+                            tint = usbColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "USB ${if (isGadgetEnabled) "active" else "inactive"} · $activeUsbCount ${if (activeUsbCount == 1) "LUN in use" else "LUNs in use"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Lan,
+                            contentDescription = null,
+                            tint = smbColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = buildString {
+                                append("SMB ${if (smbRunning) "running" else "stopped"} · $activeSmbCount ${if (activeSmbCount == 1) "share" else "shares"}")
+                                if (smbRunning) {
+                                    append(" · ")
+                                    append(if (smbAddresses.isEmpty()) "no IP" else smbAddresses.joinToString(", ") {
+                                        "smb://${
+                                            it.substringBefore(
+                                                " ("
+                                            )
+                                        }"
+                                    })
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
             item { SectionHeader("Disk images") }
             if (itemList.isEmpty()) {
                 item {
                     PreferenceRow(
                         title = "No images yet",
-                        summary = "Tap + to add an ISO or disk image",
+                        summary = "Tap + to add an ISO, disk image, or folder",
                         enabled = false
                     )
                 }
@@ -433,11 +494,18 @@ fun HomeScreen(
                     coroutineScope.launch {
                         var updatedItem: DiskItem
                         if (newItemState) {
-                            // Mounting needs a bound gadget, so bring it up
-                            // first when it is still off.
-                            if (!isAppEnabled && !onEnsureGadgetEnabled()) {
-                                // enableGadget already reported the failure.
-                                return@launch
+                            // Ensure gadget is on before mounting a USB item.
+                            if (!rootManager.isAppEnabledFlow.value) {
+                                val enabled = rootManager.turnOnApp()
+                                if (enabled.startsWith("Error")) {
+                                    snackbarHostState.showSnackbar(enabled)
+                                    return@launch
+                                }
+                                if (enabled.contains("waiting-host")) {
+                                    snackbarHostState.showSnackbar(
+                                        "Gadget on, but the PC has not enumerated it yet (plug the cable or rescan)"
+                                    )
+                                }
                             }
                             // Mount the item if the new state is active
                             val result = rootManager.mountItem(
@@ -451,10 +519,13 @@ fun HomeScreen(
                             if (result.startsWith("Success:")) {
                                 val lunId = result.substring("Success:".length)
                                 updatedItem = item.copy(isActive = true, lunId = lunId)
+                                diskItemRepository.updateDiskItem(updatedItem)
+                                onSyncGadget()
                             } else {
                                 snackbarHostState.showSnackbar(
                                     result.ifBlank { "Error: Could not mount item" }
                                 )
+                                onSyncGadget()
                                 return@launch
                             }
                         } else {
@@ -491,28 +562,91 @@ fun HomeScreen(
                             } else {
                                 item.copy(isActive = false, lunId = null)
                             }
+                            diskItemRepository.updateDiskItem(updatedItem)
+                            onSyncGadget()
                         }
-                        diskItemRepository.updateDiskItem(updatedItem)
                     }
                 }
+                val sharing = if (item.network) smbConfig.isSharePresent(
+                    item.smbSharePath(),
+                    item.smbShareType()
+                ) else item.isActive
+                val typeIcon = when {
+                    item.mode.equals("Folder", ignoreCase = true) -> Icons.Default.Folder
+                    item.mode.equals("Disk", ignoreCase = true) -> Icons.Default.Storage
+                    else -> Icons.Default.Album
+                }
+                val transportIcon = if (item.network) Icons.Default.Lan else Icons.Default.Usb
+                val iconTint =
+                    if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val transportLabel = if (item.network) "Network (SMB)" else "USB"
+                val summaryText = buildList {
+                    val displayPath = when {
+                        item.mode.equals("Disk", ignoreCase = true) -> item.imageName ?: item.path
+                        else -> item.path
+                    }
+                    displayPath?.let { fullPath ->
+                        val fileName = Uri.parse(fullPath).lastPathSegment?.split("/")?.last() ?: fullPath
+                        if (fileName.isNotBlank()) add(fileName)
+                    }
+                    if (!item.network) {
+                        item.lunId?.let { add("LUN $it") }
+                    }
+                }.joinToString(" · ")
                 PreferenceRow(
                     title = item.name.ifBlank { item.mode },
-                    summary = buildString {
-                        append(item.mode)
-                        item.path?.let { fullPath ->
-                            val fileName = Uri.parse(fullPath).lastPathSegment?.split("/")?.last() ?: fullPath
-                            append(" · $fileName")
+                    summary = summaryText.ifBlank { null },
+                    leading = {
+                        val statusIcon = when {
+                            item.cdrom -> Icons.Default.RadioButtonChecked
+                            item.effectiveReadOnly() -> Icons.Default.Lock
+                            else -> null
                         }
-                        item.lunId?.let { append(" · LUN $it") }
-                        if (item.cdrom) append(" · CD-ROM")
-                        else if (item.effectiveReadOnly()) append(" · read-only")
+                        val statusLabel = when {
+                            item.cdrom -> "CD-ROM"
+                            item.effectiveReadOnly() -> "Read-only"
+                            else -> null
+                        }
+                        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = typeIcon,
+                                contentDescription = item.mode,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .align(Alignment.TopStart)
+                            )
+                            Icon(
+                                imageVector = transportIcon,
+                                contentDescription = transportLabel,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(14.dp)
+                                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                    .padding(1.dp)
+                            )
+                            if (statusIcon != null) {
+                                Icon(
+                                    imageVector = statusIcon,
+                                    contentDescription = statusLabel,
+                                    tint = iconTint,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(y = (-3).dp)
+                                        .size(14.dp)
+                                        .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                        .padding(1.dp)
+                                )
+                            }
+                        }
                     },
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Per-LUN settings (display name, read-only, CD-ROM).
                             IconButton(
                                 onClick = { itemPendingConfig = item },
-                                enabled = !item.isActive
+                                enabled = !item.isActive && !sharing
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = "Edit")
                             }
@@ -520,16 +654,41 @@ fun HomeScreen(
                             // Needs no gadget (list edit, root rm); only blocked
                             IconButton(
                                 onClick = { itemPendingRemove = item },
-                                enabled = !item.isActive
+                                enabled = !item.isActive && !sharing
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = "Remove")
                             }
+                            // Only says whether the image is being shared or not;
+                            // the method (USB or network) is chosen in Edit.
                             Switch(
-                                checked = item.isActive,
-                                onCheckedChange = { onToggle(it) },
+                                checked = sharing,
+                                onCheckedChange = { on ->
+                                    if (item.network) {
+                                        coroutineScope.launch {
+                                            smbBusyCount++
+                                            val error = try {
+                                                withTimeout(120_000) { imageSharing.setShared(item, on) }
+                                            } catch (_: TimeoutCancellationException) {
+                                                "Error: SMB server did not respond"
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                "Error: ${e.message ?: "SMB sharing failed"}"
+                                            } finally {
+                                                smbBusyCount--
+                                            }
+                                            if (error != null) snackbarHostState.showSnackbar(error)
+                                        }
+                                    } else {
+                                        onToggle(on)
+                                    }
+                                },
                                 // Enabled even with the gadget off: mounting
                                 // turns the gadget on automatically.
-                                enabled = !isToggling
+                                // SMB rows only wait on the SMB lock; the USB gadget lock
+                                // must not freeze them (and vice versa).
+                                // antes: enabled = if (item.network) !smbBusy else !isToggling && !smbBusy
+                                enabled = if (item.network) true else !isToggling
                             )
                         }
                     }
@@ -545,6 +704,7 @@ fun HomeScreen(
         itemPendingRemove?.let { pending ->
             // Disk items store the folder; the image itself is fixed at
             // creation time (display renames never touch the file).
+            val isFolder = pending.mode.equals("Folder", ignoreCase = true)
             val targetFile = if (pending.mode.equals("Disk", ignoreCase = true) && pending.path != null) {
                 pending.imageName ?: "${pending.path}/${pending.name}.img"
             } else {
@@ -556,19 +716,21 @@ fun HomeScreen(
                 text = {
                     Column {
                         Text("Remove this item from the list?")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) {
-                            Checkbox(
-                                checked = deleteFileToo,
-                                onCheckedChange = { deleteFileToo = it }
-                            )
-                            Text(
-                                text = "Delete from storage",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                        if (!isFolder) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = deleteFileToo,
+                                    onCheckedChange = { deleteFileToo = it }
+                                )
+                                Text(
+                                    text = "Delete from storage",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 },
@@ -576,7 +738,7 @@ fun HomeScreen(
                     TextButton(onClick = {
                         itemPendingRemove = null
                         coroutineScope.launch {
-                            if (deleteFileToo && !targetFile.isNullOrBlank()) {
+                            if (!isFolder && deleteFileToo && !targetFile.isNullOrBlank()) {
                                 val deleted = rootManager.deleteFile(targetFile)
                                 if (!deleted.startsWith("Success")) {
                                     snackbarHostState.showSnackbar(deleted)
@@ -596,7 +758,9 @@ fun HomeScreen(
         // Per-LUN settings: read-only and CD-ROM flags.
         itemPendingConfig?.let { pending ->
             val live = itemList.find { it.id == pending.id } ?: pending
-            val editable = !live.isActive
+            val liveShared =
+                if (live.network) smbConfig.isSharePresent(live.smbSharePath(), live.smbShareType()) else live.isActive
+            val editable = !liveShared
             val roEffective = live.cdrom || live.effectiveReadOnly()
             // Display name draft: applied on Done. Renaming never touches
             // the file; legacy Disk items snapshot their image path first.
@@ -631,6 +795,42 @@ fun HomeScreen(
                             readOnly = true,
                             singleLine = true
                         )
+                        // Share method: USB mass storage or network (SMB). Then use the
+                        // switch on the list to start sharing.
+                        val isFolder = live.mode.equals("Folder", ignoreCase = true)
+                        Text(
+                            text = "Share method",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !live.network,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        diskItemRepository.updateDiskItem(live.copy(network = false))
+                                    }
+                                },
+                                label = { Text("USB") },
+                                enabled = editable && !isFolder
+                            )
+                            FilterChip(
+                                selected = live.network,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        diskItemRepository.updateDiskItem(live.copy(network = true))
+                                    }
+                                },
+                                label = { Text("Network (SMB)") },
+                                enabled = editable
+                            )
+                        }
+                        if (isFolder) {
+                            Text(
+                                text = "Folders can only be shared over the network (SMB).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -660,7 +860,7 @@ fun HomeScreen(
                                 enabled = editable && !live.cdrom
                             )
                         }
-                        Row(
+                        if (!live.network && !live.mode.equals("Folder", ignoreCase = true)) Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -750,7 +950,7 @@ fun HomeScreen(
         if (showDialog) {
             AddItemDialog(
                 rootManager = rootManager,
-                onDismiss = { showDialog = false},
+                onDismiss = { showDialog = false },
                 onItemAction = { newItem ->
                     // Add the new item to the repository
                     coroutineScope.launch {
@@ -828,7 +1028,7 @@ fun AddItemDialog(
     val diskFormat by settingsRepository.diskFormatFlow.collectAsState(
         initial = SettingsRepository.DISK_FORMAT_DEFAULT
     )
-    var selectedMode by remember { mutableStateOf("ISO") } // Selected mode: ISO or Disk
+    var selectedMode by remember { mutableStateOf("ISO") } // Selected mode: ISO, Disk or Folder
     var path by remember { mutableStateOf<String?>(null) } // File or folder path
     var name by remember { mutableStateOf("") } // Display name for the item
     var diskSizeGB by remember { mutableStateOf(0.0) } // Size of the disk in GB
@@ -870,12 +1070,16 @@ fun AddItemDialog(
         }
     }
 
-    // System folder picker for Disk mode: the folder holds the created image; tree URIs only resolve on the primary volume, otherwise manual input is needed.
+    // System folder picker: used for Disk (image location) and Folder (SMB share).
+    // Tree URIs only resolve on the primary volume, otherwise manual input is needed.
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val picked = uri ?: return@rememberLauncherForActivityResult
         val resolved = getRealPathFromTreeUri(context, picked)
         if (resolved != null) {
             path = resolved
+            if (name.isBlank()) {
+                name = resolved.substringAfterLast('/').ifBlank { name }
+            }
             resolveNote = null
         } else {
             resolveNote = "Could not resolve folder, type it manually"
@@ -901,6 +1105,7 @@ fun AddItemDialog(
     val isAddButtonEnabled = when (selectedMode) {
         "ISO" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid && !isResolving
         "Disk" -> !path.isNullOrBlank() && diskSizeGB > 0 && name.isNotBlank() && isPathValid
+        "Folder" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid
         else -> name.isNotBlank()
     }
 
@@ -924,6 +1129,12 @@ fun AddItemDialog(
                         selected = selectedMode == "Disk",
                         onClick = { selectedMode = "Disk" },
                         label = { Text("Disk") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedMode == "Folder",
+                        onClick = { selectedMode = "Folder" },
+                        label = { Text("Folder") },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1058,6 +1269,52 @@ fun AddItemDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else if (selectedMode == "Folder") {
+                    Column {
+                        OutlinedTextField(
+                            value = path ?: "",
+                            onValueChange = { path = it },
+                            label = { Text("Folder Path") },
+                            placeholder = { Text("Enter full path to the folder to share") },
+                            isError = path.isNullOrBlank() || (!path.isNullOrBlank() && !isPathValid),
+                            supportingText = {
+                                if (path.isNullOrBlank()) {
+                                    Text(
+                                        text = "Folder path is required",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else if (isPathValidationLoading) {
+                                    Text(
+                                        text = "Checking path...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else if (!isPathValid) {
+                                    Text(
+                                        text = "Folder does not exist",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Folder exists",
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { pickFolder.launch(null) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Browse folders")
+                        }
+                        Text(
+                            text = "Folders are shared over the network (SMB) only.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 // Picker outcome hint (copied into app storage, errors, ...).
@@ -1078,7 +1335,8 @@ fun AddItemDialog(
                         mode = selectedMode,
                         path = path,
                         name = name,
-                        diskSizeGB = diskSizeGB
+                        diskSizeGB = diskSizeGB,
+                        network = selectedMode == "Folder"
                     )
                     onItemAction(newItem)
                 },
@@ -1106,7 +1364,6 @@ fun DefaultPreview() {
     ISOdroidTheme {
         HomeScreen(
             isAppEnabled = true,
-            onAppEnabledChange = {},
             rootManager = RootManager(context),
             onNavigateToSettings = {}
         )

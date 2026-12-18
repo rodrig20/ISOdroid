@@ -39,6 +39,12 @@ if [ ! -f "$BACKING" ] && [ ! -b "$BACKING" ]; then
     exit 1
 fi
 
+# An image loop-mounted by the SMB server must not also be exported over USB.
+if losetup -a 2>/dev/null | grep -qF "$BACKING"; then
+    echo "Error: Image is shared over the network, stop SMB sharing first"
+    exit 1
+fi
+
 SELECTED_LUN=$(find_free_lun "$MAX_INDEX" 2>/dev/null)
 if [ -z "$SELECTED_LUN" ]; then
     echo "Error: No free slots"

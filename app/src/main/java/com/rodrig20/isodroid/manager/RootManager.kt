@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.InternalSerializationApi
 import java.io.BufferedReader
@@ -29,6 +30,10 @@ internal fun parseResultLine(output: String): String =
  * Manages USB gadget configuration, mounting/ejecting items, and checking root status
  */
 class RootManager(context: Context) {
+    private companion object {
+        const val SMB_SCRIPT_TIMEOUT_MS = 30_000L
+    }
+
     private val appContext = context.applicationContext
 
     // Tracks whether the device has root access
@@ -80,10 +85,29 @@ class RootManager(context: Context) {
      * Updates the isAppEnabled flow based on the check result
      */
     suspend fun initializeAppState() {
-        val result = runScriptAsRoot("check_gadget_status.sh")
-        // Update the app enabled state based on the command output
-        _isAppEnabled.value = result.trim().equals("true", ignoreCase = true)
-        IsoLog.i("state probe: gadget status=${result.trim()} rooted=$isRooted maxDevices=${getMaxDevices()}")
+        checkGadgetStatus()
+    }
+
+    /** Probes the live gadget state and keeps the flow honest. */
+    suspend fun checkGadgetStatus(): Boolean {
+        val result = resultLine(runScriptAsRoot("check_gadget_status.sh"))
+        val bound = result.equals("true", ignoreCase = true)
+        _isAppEnabled.value = bound
+        IsoLog.i("state probe: gadget status=$result rooted=$isRooted maxDevices=${getMaxDevices()}")
+        return bound
+    }
+
+    /**
+     * Re-binds an existing gadget if Android's USB HAL detached the UDC when a
+     * cable was plugged. Does not touch LUNs, so active items stay mounted.
+     */
+    suspend fun ensureGadgetBound(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        if (checkGadgetStatus()) return "Success"
+        val result = resultLine(runScriptAsRoot("rebind_gadget.sh"))
+        _isAppEnabled.value = result.startsWith("Success")
+        IsoLog.i("ensureGadgetBound: -> ${result.ifBlank { "Error" }}")
+        return result.ifBlank { "Error: Could not re-bind USB gadget" }
     }
 
     /**
@@ -192,6 +216,11 @@ class RootManager(context: Context) {
         }
         val cdromArg = if (cdrom) "1" else "0"
 
+        // A freshly plugged cable can make Android's HAL detach the UDC.
+        // Re-bind the existing gadget (LUNs untouched) before mounting.
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
+
         val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg)))
         IsoLog.i("mount: mode=$mode cdrom=$cdrom ro=${roArg.ifEmpty { "auto" }} -> $result")
         if (result.startsWith("Error")) logFailureContext("mountItem")
@@ -237,6 +266,9 @@ class RootManager(context: Context) {
         if (!isRooted) return "Error: Device is not rooted"
         val cleanLunId = lunId.trim()
 
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
+
         val result = resultLine(runScriptAsRoot("eject_item.sh", listOf(cleanLunId)))
         IsoLog.i("eject: lun=$cleanLunId -> $result")
         return result
@@ -253,6 +285,9 @@ class RootManager(context: Context) {
     suspend fun forceEjectItem(lunId: String): String {
         if (!isRooted) return "Error: Device is not rooted"
         val cleanLunId = lunId.trim()
+
+        val bound = ensureGadgetBound()
+        if (bound.startsWith("Error")) return bound
 
         val result = resultLine(runScriptAsRoot("force_eject_item.sh", listOf(cleanLunId)))
         IsoLog.i("forceEject: lun=$cleanLunId -> $result")
@@ -638,24 +673,40 @@ class RootManager(context: Context) {
     }
 
     /**
+     * Runs one of the SMB scripts from assets/scripts as root.
+     * @return The script's trailing status line ("Success", "Running", "Error: ...")
+     */
+    suspend fun runSmbScript(scriptName: String, args: List<String> = emptyList()): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        // Bounded: a su/daemon that never closes the pipe must not hang the UI lock forever.
+        return resultLine(runScriptAsRoot(scriptName, args, timeoutMs = SMB_SCRIPT_TIMEOUT_MS))
+    }
+
+    /**
      * Loads and executes as root a script from the assets folder
      * @param scriptName The name of the script file in assets/scripts/
      * @param args List of arguments to pass to the script
      * @return The output from the script execution
      */
-    private suspend fun runScriptAsRoot(scriptName: String, args: List<String> = emptyList()): String = withContext(Dispatchers.IO) {
+    private suspend fun runScriptAsRoot(
+        scriptName: String,
+        args: List<String> = emptyList(),
+        timeoutMs: Long? = null
+    ): String = withContext(Dispatchers.IO) {
         var output: String
+        var watchdog: kotlinx.coroutines.Job? = null
+        var timedOut = false
         val startedAt = SystemClock.elapsedRealtime()
         try {
             // Read the script content from assets
-            val scriptContent = appContext.assets.open("scripts/$scriptName").bufferedReader().readText()
+            val scriptContent = appContext.assets.open("scripts/$scriptName").bufferedReader().readText().replace("\r\n", "\n")
 
             // Inject shared gadget helpers to avoid duplicated shell logic.
             val fullContent = if (scriptName == "gadget_common.sh") {
                 scriptContent
             } else {
                 val common = try {
-                    appContext.assets.open("scripts/gadget_common.sh").bufferedReader().readText()
+                    appContext.assets.open("scripts/gadget_common.sh").bufferedReader().readText().replace("\r\n", "\n")
                 } catch (_: Exception) {
                     ""
                 }
@@ -681,6 +732,16 @@ class RootManager(context: Context) {
             )
 
             val process = Runtime.getRuntime().exec(arrayOf("su", "-c", fullCommand))
+            // Nothing is ever written to the script's stdin; closing it keeps background
+            // children from inheriting an open pipe.
+            try { process.outputStream.close() } catch (_: Exception) {}
+            if (timeoutMs != null) {
+                watchdog = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+                    delay(timeoutMs)
+                    timedOut = true
+                    process.destroyForcibly() // closes the pipes, so the reads below return
+                }
+            }
 
             val reader = BufferedReader(InputStreamReader(process.inputStream))
             val errorReader = BufferedReader(InputStreamReader(process.errorStream))
@@ -702,15 +763,21 @@ class RootManager(context: Context) {
 
             process.waitFor()
             val exitCode = process.exitValue()
+            watchdog?.cancel()
 
             // Clean up the temporary file
             tempScript.delete()
 
             output = outputBuilder.toString().trim()
+            if (timedOut) {
+                IsoLog.w("script $scriptName: timed out after ${timeoutMs}ms")
+                output = "Error: $scriptName timed out"
+            }
 
             IsoLog.d("script $scriptName: end exit=$exitCode tookMs=${SystemClock.elapsedRealtime() - startedAt}")
             IsoLog.block("script $scriptName", output)
         } catch (e: Exception) {
+            watchdog?.cancel()
             IsoLog.e("script $scriptName: threw after ${SystemClock.elapsedRealtime() - startedAt}ms", e)
             e.printStackTrace()
             output = "Error: Could not execute script - ${e.message}"

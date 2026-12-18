@@ -1,0 +1,10 @@
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/md-5/d7da512146ec058d/out/md5-d7da512146ec058d.d: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/consts.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress/soft.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/md-5/d7da512146ec058d/out/libmd5-d7da512146ec058d.rlib: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/consts.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress/soft.rs
+
+/mnt/c/Users/duhsp/Desktop/Tretas aleatórias/ISOdroid/tools/isodroid-smbd/target/aarch64-unknown-linux-musl/release/build/md-5/d7da512146ec058d/out/libmd5-d7da512146ec058d.rmeta: /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/lib.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/consts.rs /home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress/soft.rs
+
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/lib.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/consts.rs:
+/home/Tenma/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/md-5-0.10.6/src/compress/soft.rs:

@@ -1,0 +1,18 @@
+[package]
+name = "isodroid-smbd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+smb-server = { version = "0.12.2", default-features = true }
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "signal", "fs", "io-util"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
