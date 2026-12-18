@@ -111,8 +111,10 @@ if ! bind_gadget; then
     exit 1
 fi
 
-# Wait for host to configure us
-await_live_gadget 15
+# Only check briefly for host configuration. Without a cable this used to wait
+# 15 s before returning "Success:waiting-host"; the gadget is already bound and
+# the LUN can be mounted immediately, so don't hold the toggle for the host.
+await_live_gadget 5
 RC=$?
 if [ "$RC" -eq 0 ]; then
     gadget_log "turn_on: success (configured)"
