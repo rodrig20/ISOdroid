@@ -8,6 +8,7 @@ ISOdroid turns an Android device into a USB mass-storage drive for a connected c
 ## App preview
 
 ![Home screen](docs/screenshots/home.png)
+![Settings](docs/screenshots/settings.png)
 
 ## Features
 
@@ -31,7 +32,7 @@ ISOdroid turns an Android device into a USB mass-storage drive for a connected c
 3. **Add an image**: Tap the add (+) button and select a disk image (`.iso`, `.img`, ...) or a folder.
 4. **Pick the transport**: Open the item's edit button and choose USB mass storage or Network (SMB). Folders are SMB-only.
 5. **USB**: Plug in the cable and toggle the item. The first active USB item starts the gadget. Ejecting the last one stops it. If the host does not enumerate immediately, replug or rescan. The LUN is already mounted.
-6. **SMB**: Toggle the item to publish it at `smb://<phone-ip>/<share>`. Login settings live in Settings > Network sharing (SMB).
+6. **SMB**: Toggle the item to publish it. Open it at `\\<phone-ip>\<share>` on Windows or `smb://<phone-ip>/<share>` on Linux and macOS. Login settings live in Settings > Network sharing (SMB).
 7. **Stop sharing**: Toggle the item off to eject the USB LUN or remove the network share.
 
 ## USB mass storage
@@ -50,7 +51,7 @@ ISOdroid turns an Android device into a USB mass-storage drive for a connected c
 
 ## Network sharing (SMB)
 
-Settings > Network sharing (SMB) exposes folders and images to Windows/macOS/Linux clients at `smb://<phone-ip>/<share>`.
+Settings > Network sharing (SMB) exposes folders and images to Windows, macOS and Linux clients. Use `\\<phone-ip>\<share>` on Windows and `smb://<phone-ip>/<share>` on Linux and macOS.
 
 - **Folders** are shared as-is (read-only by default).
 - **Images** are loop-mounted by root and shared as a filesystem. USB and SMB cannot use the same image at once, to avoid corrupting it.
