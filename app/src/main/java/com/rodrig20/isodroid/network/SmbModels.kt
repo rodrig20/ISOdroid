@@ -3,6 +3,7 @@ package com.rodrig20.isodroid.network
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -42,13 +43,19 @@ data class SmbConfig(
     val port: Int = DEFAULT_PORT,
     val username: String = DEFAULT_USER,
     val password: String = "",
-    val shares: List<SmbShare> = emptyList()
+    val shares: List<SmbShare> = emptyList(),
+    /** Announce the phone in the Windows "Network" folder (WS-Discovery). */
+    val discoveryEnabled: Boolean = true,
+    /** Computer name shown in that folder. */
+    val deviceName: String = defaultDeviceName()
 ) {
     val isGuest: Boolean get() = password.isEmpty()
 
     companion object {
         const val DEFAULT_PORT = 445
         const val DEFAULT_USER = "isodroid"
+
+        fun defaultDeviceName(): String = WsDiscovery.sanitizeHostName(android.os.Build.MODEL ?: "")
     }
 }
 
@@ -62,6 +69,8 @@ class SmbSettingsRepository(private val context: Context) {
         val USER_KEY = stringPreferencesKey("username")
         val PASSWORD_KEY = stringPreferencesKey("password")
         val PORT_KEY = intPreferencesKey("port")
+        val DISCOVERY_KEY = booleanPreferencesKey("discovery_enabled")
+        val DEVICE_NAME_KEY = stringPreferencesKey("device_name")
         val json = Json { ignoreUnknownKeys = true }
     }
 
@@ -77,8 +86,17 @@ class SmbSettingsRepository(private val context: Context) {
             port = prefs[PORT_KEY] ?: SmbConfig.DEFAULT_PORT,
             username = prefs[USER_KEY] ?: SmbConfig.DEFAULT_USER,
             password = prefs[PASSWORD_KEY] ?: "",
-            shares = shares
+            shares = shares,
+            discoveryEnabled = prefs[DISCOVERY_KEY] ?: true,
+            deviceName = prefs[DEVICE_NAME_KEY]?.takeIf { it.isNotBlank() } ?: SmbConfig.defaultDeviceName()
         )
+    }
+
+    suspend fun setDiscovery(enabled: Boolean, deviceName: String) {
+        context.smbDataStore.edit {
+            it[DISCOVERY_KEY] = enabled
+            it[DEVICE_NAME_KEY] = WsDiscovery.sanitizeHostName(deviceName)
+        }
     }
 
     suspend fun setShares(shares: List<SmbShare>) {

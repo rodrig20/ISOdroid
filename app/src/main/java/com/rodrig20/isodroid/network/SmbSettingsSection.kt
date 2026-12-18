@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -12,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +55,8 @@ fun SmbSettingsSection(
     var dialogUser by remember { mutableStateOf("") }
     var dialogPass by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var showName by remember { mutableStateOf(false) }
+    var dialogName by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         settings.ensureCredentials()
@@ -62,6 +67,15 @@ fun SmbSettingsSection(
         val result = manager.start(cfg)
         running = result == "Success"
         if (!running) snackbarHostState.showSnackbar(result)
+    }
+
+    /** Saves the discovery settings and, if the server is up, re-announces (or withdraws) right away. */
+    fun applyDiscovery(enabled: Boolean, name: String) {
+        val safeName = WsDiscovery.sanitizeHostName(name)
+        scope.launch {
+            settings.setDiscovery(enabled, safeName)
+            if (running) manager.applyDiscovery(config.copy(discoveryEnabled = enabled, deviceName = safeName))
+        }
     }
 
     val loginSummary = if (config.isGuest) {
@@ -83,6 +97,57 @@ fun SmbSettingsSection(
             showLogin = true
         }
     )
+
+    PreferenceRow(
+        icon = Icons.Default.Lan,
+        title = "Show in Windows Network",
+        summary = if (config.discoveryEnabled) {
+            "Announced as \"${config.deviceName}\" (WS-Discovery). Needs network discovery on in Windows"
+        } else {
+            "Off. Connect manually with \\\\<phone-ip>\\<share>"
+        },
+        onClick = { applyDiscovery(!config.discoveryEnabled, config.deviceName) },
+        trailing = {
+            Switch(
+                checked = config.discoveryEnabled,
+                onCheckedChange = { applyDiscovery(it, config.deviceName) }
+            )
+        }
+    )
+    PreferenceRow(
+        icon = Icons.Default.Edit,
+        title = "Device name",
+        summary = config.deviceName,
+        enabled = config.discoveryEnabled,
+        onClick = {
+            dialogName = config.deviceName
+            showName = true
+        }
+    )
+
+    if (showName) {
+        AlertDialog(
+            onDismissRequest = { showName = false },
+            title = { Text("Device name") },
+            text = {
+                OutlinedTextField(
+                    value = dialogName,
+                    onValueChange = { dialogName = it },
+                    label = { Text("Name in Windows Network") },
+                    supportingText = { Text("Letters, digits and \"-\", up to 15 characters") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showName = false
+                    applyDiscovery(config.discoveryEnabled, dialogName)
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showName = false }) { Text("Cancel") } }
+        )
+    }
 
     if (showLogin) {
         AlertDialog(

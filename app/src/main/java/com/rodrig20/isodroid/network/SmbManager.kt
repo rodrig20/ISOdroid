@@ -41,6 +41,7 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
             job.writeText(buildJob(config, shares))
             val result = rootManager.runSmbScript("smb_start.sh", listOf(job.absolutePath))
             IsoLog.i("smb start: shares=${shares.size} guest=${config.isGuest} -> $result")
+            if (result == "Success") applyDiscovery(config) else DiscoveryService.stop(appContext)
             result
         } finally {
             // smb_start.sh deletes it too; this covers a script that never ran.
@@ -51,7 +52,25 @@ class SmbManager(context: Context, private val rootManager: RootManager) {
     suspend fun stop(): String {
         val result = rootManager.runSmbScript("smb_stop.sh")
         IsoLog.i("smb stop -> $result")
+        DiscoveryService.stop(appContext)
         return result
+    }
+
+    /** Announces the phone in the Windows Network folder, or withdraws it, per [config]. */
+    fun applyDiscovery(config: SmbConfig) {
+        if (config.discoveryEnabled) {
+            DiscoveryService.start(appContext, config.deviceName, deviceUuid())
+        } else {
+            DiscoveryService.stop(appContext)
+        }
+    }
+
+    /** Stable per-device id, so Windows recognises the same "computer" across restarts. */
+    private fun deviceUuid(): String {
+        val androidId = android.provider.Settings.Secure.getString(
+            appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID
+        ).orEmpty()
+        return java.util.UUID.nameUUIDFromBytes("isodroid-$androidId".toByteArray()).toString()
     }
 
     suspend fun isRunning(): Boolean = rootManager.runSmbScript("smb_status.sh") == "Running"
