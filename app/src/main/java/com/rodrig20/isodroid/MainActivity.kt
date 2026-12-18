@@ -100,21 +100,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.InternalSerializationApi
-import java.io.File
+
 
 /**
- * Copies a content URI into app-private storage so the USB gadget (which
- * needs a real file path, not a content:// URI) can use it. Returns the
- * absolute path of the copy, or null when the content can't be read.
+ * Copies a content URI into app-private storage so the root scripts can read it.
+ * Only used after explicit user confirmation when no local path can be resolved.
  */
-private suspend fun copyUriToAppStorage(context: Context, uri: Uri): String? =
+private suspend fun copyUriToAppStorage(context: Context, uri: Uri, displayName: String?): String? =
     withContext(Dispatchers.IO) {
         try {
-            val rawName = getDisplayName(context, uri)?.takeIf { it.isNotBlank() }
+            val rawName = displayName?.takeIf { it.isNotBlank() }
                 ?: "image_${System.currentTimeMillis()}.iso"
-            val safeName = File(rawName).name
-            val dir = File(context.filesDir, "images").apply { mkdirs() }
-            val out = File(dir, safeName)
+            val safeName = java.io.File(rawName).name
+            val dir = java.io.File(context.filesDir, "images").apply { mkdirs() }
+            val out = java.io.File(dir, safeName)
             context.contentResolver.openInputStream(uri)?.use { input ->
                 out.outputStream().use { output -> input.copyTo(output) }
             } ?: return@withContext null
@@ -123,7 +122,6 @@ private suspend fun copyUriToAppStorage(context: Context, uri: Uri): String? =
             null
         }
     }
-
 
 // Screen navigation sealed class to handle different screens in the app
 sealed class Screen {
@@ -1040,36 +1038,30 @@ fun AddItemDialog(
     var isPathValidationLoading by remember { mutableStateOf(false) } // Whether path validation is in progress
     var isResolving by remember { mutableStateOf(false) } // Reading/copying a picked file
     var resolveNote by remember { mutableStateOf<String?>(null) } // Picker outcome hint
+    var pendingCopyUri by remember { mutableStateOf<Uri?>(null) } // Unresolvable URI awaiting copy confirmation
+    var pendingCopyName by remember { mutableStateOf<String?>(null) }
 
-    // System file picker: the USB gadget needs a real file path, so picked content is resolved to a path when possible, else copied into app storage; the display name is pre-filled from the file.
+    // System file picker: the USB gadget needs a real file path, so the picked content is resolved to a path. If no local path can be resolved, the user is asked before copying into app storage.
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val picked = uri ?: return@rememberLauncherForActivityResult
         isResolving = true
         resolveNote = null
         scope.launch(Dispatchers.IO) {
             val resolved = getRealPathFromURI(context, picked)
-            if (resolved != null) {
-                withContext(Dispatchers.Main) {
+            val display = getDisplayName(context, picked)
+            withContext(Dispatchers.Main) {
+                if (resolved != null) {
                     path = resolved
                     if (name.isBlank()) {
-                        getDisplayName(context, picked)?.let { name = it }
+                        display?.let { name = it }
                     }
-                    isResolving = false
+                } else {
+                    path = null
+                    pendingCopyUri = picked
+                    pendingCopyName = display
+                    resolveNote = "Could not resolve a local file path."
                 }
-            } else {
-                val copied = copyUriToAppStorage(context, picked)
-                withContext(Dispatchers.Main) {
-                    if (copied != null) {
-                        path = copied
-                        if (name.isBlank()) {
-                            getDisplayName(context, picked)?.let { name = it }
-                        }
-                        resolveNote = "Copied into app storage"
-                    } else {
-                        resolveNote = "Could not read this file"
-                    }
-                    isResolving = false
-                }
+                isResolving = false
             }
         }
     }
@@ -1111,6 +1103,60 @@ fun AddItemDialog(
         "Disk" -> !path.isNullOrBlank() && diskSizeGB > 0 && name.isNotBlank() && isPathValid
         "Folder" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid
         else -> name.isNotBlank()
+    }
+
+    pendingCopyUri?.let { uriToCopy ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingCopyUri = null
+                pendingCopyName = null
+                resolveNote = "Copy cancelled. Nothing was copied."
+            },
+            title = { Text("Copy file?") },
+            text = {
+                Text(
+                    "A local file path could not be resolved for this selection. " +
+                        "ISOdroid needs a real file path. Copy the file into app storage now?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val nameForCopy = pendingCopyName
+                        pendingCopyUri = null
+                        pendingCopyName = null
+                        isResolving = true
+                        resolveNote = null
+                        scope.launch {
+                            val copied = copyUriToAppStorage(context, uriToCopy, nameForCopy)
+                            path = copied
+                            if (copied != null) {
+                                if (name.isBlank()) {
+                                    nameForCopy?.let { name = it }
+                                }
+                                resolveNote = "Copied into app storage"
+                            } else {
+                                resolveNote = "Could not read this file. Nothing was copied."
+                            }
+                            isResolving = false
+                        }
+                    }
+                ) {
+                    Text("Copy")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingCopyUri = null
+                        pendingCopyName = null
+                        resolveNote = "Copy cancelled. Nothing was copied."
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     AlertDialog(
