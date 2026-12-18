@@ -7,8 +7,10 @@ ISOdroid turns an Android device into a USB mass-storage drive for a connected c
 
 ## App preview
 
-![Home screen](docs/screenshots/home.png)
-![Settings](docs/screenshots/settings.png)
+<p>
+  <img src="docs/screenshots/home.png" width="48%" alt="Home screen">
+  <img src="docs/screenshots/settings.png" width="48%" alt="Settings">
+</p>
 
 ## Features
 
