@@ -3,7 +3,7 @@ name: PR build
 on:
   pull_request:
     branches: [ main ]
-    types: [ opened, synchronize, reopened, labeled ]
+    types: [ opened, synchronize, reopened ]
 
 permissions:
   contents: read
@@ -14,8 +14,6 @@ concurrency:
 
 jobs:
   debug-apk:
-    # Same-repo branches build automatically; fork PRs need the build-apk label.
-    if: github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'build-apk')
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
