@@ -28,12 +28,14 @@ import com.rodrig20.isodroid.data.DiskItemRepository
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.tr
 import kotlinx.coroutines.launch
+import kotlinx.serialization.InternalSerializationApi
 import java.io.File
 
 /**
  * Network boot server settings: the phone hands out one image over the local
  * network, other computers boot it from their network boot entry.
  */
+@OptIn(InternalSerializationApi::class)
 @Composable
 fun PxeSettingsSection(
     rootManager: RootManager,

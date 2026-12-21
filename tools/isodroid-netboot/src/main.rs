@@ -13,7 +13,6 @@
 
 mod dhcp;
 mod http;
-mod job;
 mod net;
 mod tftp;
 
@@ -40,15 +39,15 @@ fn main() {
 
     let mut workers = Vec::new();
     {
-        let shared = job.clone();
+        let shared = job.as_ref().clone();
         workers.push(thread::spawn(move || dhcp::serve(shared)));
     }
     {
-        let shared = job.clone();
+        let shared = job.as_ref().clone();
         workers.push(thread::spawn(move || tftp::serve(shared)));
     }
     {
-        let shared = job.clone();
+        let shared = job.as_ref().clone();
         workers.push(thread::spawn(move || http::serve(shared)));
     }
     for worker in workers {
@@ -56,6 +55,7 @@ fn main() {
     }
 }
 
+#[derive(Clone)]
 struct Job {
     iface: String,
     mac: [u8; 6],

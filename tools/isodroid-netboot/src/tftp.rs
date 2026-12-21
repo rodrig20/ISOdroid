@@ -120,5 +120,5 @@ fn send_error(socket: &UdpSocket, peer: SocketAddr, code: u8) -> io::Result<()> 
     packet.extend_from_slice(&ERROR.to_be_bytes());
     packet.extend_from_slice(&code.to_be_bytes());
     packet.extend_from_slice(b"file not found\0");
-    socket.send_to(&packet, peer)
+    socket.send_to(&packet, peer).map(|_| ())
 }
