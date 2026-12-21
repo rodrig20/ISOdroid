@@ -347,13 +347,13 @@ fun NotRootedScreen() {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Root access is required to use this application.",
+            text = tr("Root access is required to use this application."),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface, // Explicitly set color
             modifier = Modifier.padding(16.dp)
         )
         Button(onClick = { (context as? Activity)?.finish() }) {
-            Text("Exit")
+            Text(tr("Exit"))
         }
     }
 }
@@ -413,7 +413,7 @@ fun HomeScreen(
                 title = { Text("ISOdroid") },
                 actions = {
                     IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        Icon(Icons.Default.Settings, contentDescription = tr("Settings"))
                     }
                 }
             )
@@ -421,7 +421,7 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             FloatingActionButton(onClick = { showDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Add Item")
+                Icon(Icons.Default.Add, contentDescription = tr("Add Item"))
             }
         }
     ) { paddingValues ->
@@ -444,7 +444,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "USB ${if (isGadgetEnabled) "active" else "inactive"} · $activeUsbCount ${if (activeUsbCount == 1) "LUN in use" else "LUNs in use"}",
+                            text = "USB ${if (isGadgetEnabled) "已启用" else "未启用"} · 已用 $activeUsbCount 个 LUN",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -459,10 +459,10 @@ fun HomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = buildString {
-                                append("SMB ${if (smbRunning) "running" else "stopped"} · $activeSmbCount ${if (activeSmbCount == 1) "share" else "shares"}")
+                                append("SMB ${if (smbRunning) "运行中" else "已停止"} · $activeSmbCount 个共享")
                                 if (smbRunning) {
                                     append(" · ")
-                                    append(if (smbAddresses.isEmpty()) "no IP" else smbAddresses.joinToString(", ") {
+                                    append(if (smbAddresses.isEmpty()) "无 IP" else smbAddresses.joinToString(", ") {
                                         "smb://${
                                             it.substringBefore(
                                                 " ("
@@ -477,12 +477,12 @@ fun HomeScreen(
                     }
                 }
             }
-            item { SectionHeader("Disk images") }
+            item { SectionHeader(tr("Disk images")) }
             if (itemList.isEmpty()) {
                 item {
                     PreferenceRow(
-                        title = "No images yet",
-                        summary = "Tap + to add an ISO, disk image, or folder",
+                        title = tr("No images yet"),
+                        summary = tr("Tap + to add an ISO, disk image, or folder"),
                         enabled = false
                     )
                 }
@@ -525,7 +525,7 @@ fun HomeScreen(
                                 onSyncGadget()
                             } else {
                                 snackbarHostState.showSnackbar(
-                                    result.ifBlank { "Error: Could not mount item" }
+                                    result.ifBlank { tr("Error: Could not mount item") }
                                 )
                                 onSyncGadget()
                                 return@launch
@@ -543,7 +543,7 @@ fun HomeScreen(
                                     // leaves the other LUNs serving.
                                     IsoLog.w("eject blocked on lun=$lunId for ${item.name}, offering force")
                                     val action = snackbarHostState.showSnackbar(
-                                        message = result.ifBlank { "Error: Could not eject item" },
+                                        message = result.ifBlank { tr("Error: Could not eject item") },
                                         actionLabel = "Force",
                                         duration = SnackbarDuration.Short
                                     )
@@ -553,7 +553,7 @@ fun HomeScreen(
                                             item.copy(isActive = false, lunId = null)
                                         } else {
                                             snackbarHostState.showSnackbar(
-                                                forceResult.ifBlank { "Error: Force eject failed" }
+                                                forceResult.ifBlank { tr("Error: Force eject failed") }
                                             )
                                             return@launch
                                         }
@@ -581,7 +581,7 @@ fun HomeScreen(
                 val transportIcon = if (item.network) Icons.Default.Lan else Icons.Default.Usb
                 val iconTint =
                     if (sharing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                val transportLabel = if (item.network) "Network (SMB)" else "USB"
+                val transportLabel = if (item.network) tr("Network (SMB)") else "USB"
                 val summaryText = buildList {
                     val displayPath = when {
                         item.mode.equals("Disk", ignoreCase = true) -> item.imageName ?: item.path
@@ -650,7 +650,7 @@ fun HomeScreen(
                                 onClick = { itemPendingConfig = item },
                                 enabled = !item.isActive && !sharing
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit")
+                                Icon(Icons.Default.Edit, contentDescription = tr("Edit"))
                             }
                             // Remove opens a confirmation: list only, or list + file
                             // Needs no gadget (list edit, root rm); only blocked
@@ -658,7 +658,7 @@ fun HomeScreen(
                                 onClick = { itemPendingRemove = item },
                                 enabled = !item.isActive && !sharing
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove")
+                                Icon(Icons.Default.Delete, contentDescription = tr("Remove"))
                             }
                             // Only says whether the image is being shared or not;
                             // the method (USB or network) is chosen in Edit.
@@ -671,7 +671,7 @@ fun HomeScreen(
                                             val error = try {
                                                 withTimeout(120_000) { imageSharing.setShared(item, on) }
                                             } catch (_: TimeoutCancellationException) {
-                                                "Error: SMB server did not respond"
+                                                tr("Error: SMB server did not respond")
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
@@ -717,7 +717,7 @@ fun HomeScreen(
                 title = { Text(pending.name.ifBlank { pending.mode }) },
                 text = {
                     Column {
-                        Text("Remove this item from the list?")
+                        Text(tr("Remove this item from the list?"))
                         if (!isFolder) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -728,7 +728,7 @@ fun HomeScreen(
                                     onCheckedChange = { deleteFileToo = it }
                                 )
                                 Text(
-                                    text = "Delete from storage",
+                                    text = tr("Delete from storage"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -749,10 +749,10 @@ fun HomeScreen(
                             }
                             diskItemRepository.removeDiskItem(pending)
                         }
-                    }) { Text("Remove") }
+                    }) { Text(tr("Remove")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { itemPendingRemove = null }) { Text("Cancel") }
+                    TextButton(onClick = { itemPendingRemove = null }) { Text(tr("Cancel")) }
                 }
             )
         }
@@ -775,9 +775,9 @@ fun HomeScreen(
                         OutlinedTextField(
                             value = editedName,
                             onValueChange = { editedName = it },
-                            label = { Text("Display name") },
+                            label = { Text(tr("Display name")) },
                             supportingText = {
-                                Text("Visible name only, the file keeps its name")
+                                Text(tr("Visible name only, the file keeps its name"))
                             },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -792,7 +792,7 @@ fun HomeScreen(
                                 live.path.orEmpty()
                             },
                             onValueChange = {},
-                            label = { Text("File") },
+                            label = { Text(tr("File")) },
                             modifier = Modifier.fillMaxWidth(),
                             readOnly = true,
                             singleLine = true
@@ -801,7 +801,7 @@ fun HomeScreen(
                         // switch on the list to start sharing.
                         val isFolder = live.mode.equals("Folder", ignoreCase = true)
                         Text(
-                            text = "Share method",
+                            text = tr("Share method"),
                             style = MaterialTheme.typography.bodyLarge
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -812,7 +812,7 @@ fun HomeScreen(
                                         diskItemRepository.updateDiskItem(live.copy(network = false))
                                     }
                                 },
-                                label = { Text("USB") },
+                                label = { Text(tr("USB")) },
                                 enabled = editable && !isFolder
                             )
                             FilterChip(
@@ -822,13 +822,13 @@ fun HomeScreen(
                                         diskItemRepository.updateDiskItem(live.copy(network = true))
                                     }
                                 },
-                                label = { Text("Network (SMB)") },
+                                label = { Text(tr("Network (SMB)")) },
                                 enabled = editable
                             )
                         }
                         if (isFolder) {
                             Text(
-                                text = "Folders can only be shared over the network (SMB).",
+                                text = tr("Folders can only be shared over the network (SMB)."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -840,14 +840,14 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Read-only",
+                                    text = tr("Read-only"),
                                     style = MaterialTheme.typography.bodyLarge
                                 )
                                 Text(
-                                    text = if (live.cdrom) "Forced by CD-ROM"
-                                    else if (live.readOnly == null) "Auto (${if (roEffective) "read-only" else "writable"})"
-                                    else if (roEffective) "Writes blocked"
-                                    else "Writable",
+                                    text = if (live.cdrom) tr("Forced by CD-ROM")
+                                    else if (live.readOnly == null) "自动（${if (roEffective) "只读" else "可写"}）"
+                                    else if (roEffective) tr("Writes blocked")
+                                    else tr("Writable"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -869,11 +869,11 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "CD-ROM emulation",
+                                    text = tr("CD-ROM emulation"),
                                     style = MaterialTheme.typography.bodyLarge
                                 )
                                 Text(
-                                    text = "For old BIOS/UEFI boot",
+                                    text = tr("For old BIOS/UEFI boot"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -908,7 +908,7 @@ fun HomeScreen(
                                 diskItemRepository.updateDiskItem(finalItem)
                             }
                         }
-                    }) { Text("Done") }
+                    }) { Text(tr("Done")) }
                 }
             )
         }
@@ -917,10 +917,10 @@ fun HomeScreen(
         formatFallbackItem?.let { pending ->
             AlertDialog(
                 onDismissRequest = { formatFallbackItem = null },
-                title = { Text("Image too small for FAT32") },
+                title = { Text(tr("Image too small for FAT32")) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("FAT32 needs a bigger image (min ~36MB) for this ${pending.diskSizeGB} GB disk. Create it with another format instead?")
+                        Text("FAT32 需要更大的镜像（至少约 36MB），当前这个 ${pending.diskSizeGB} GB 的磁盘太小。改用其他格式创建吗？")
                         SettingsRepository.DISK_FORMATS.filter { it != "vfat32" }.forEach { format ->
                             OutlinedButton(
                                 onClick = {
@@ -942,7 +942,7 @@ fun HomeScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { formatFallbackItem = null }) { Text("Cancel") }
+                    TextButton(onClick = { formatFallbackItem = null }) { Text(tr("Cancel")) }
                 },
                 confirmButton = { }
             )
@@ -1040,6 +1040,8 @@ fun AddItemDialog(
     var resolveNote by remember { mutableStateOf<String?>(null) } // Picker outcome hint
     var pendingCopyUri by remember { mutableStateOf<Uri?>(null) } // Unresolvable URI awaiting copy confirmation
     var pendingCopyName by remember { mutableStateOf<String?>(null) }
+    var netbootUrl by remember { mutableStateOf("") }
+    var netbootBusy by remember { mutableStateOf(false) }
 
     // System file picker: the USB gadget needs a real file path, so the picked content is resolved to a path. If no local path can be resolved, the user is asked before copying into app storage.
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1059,7 +1061,7 @@ fun AddItemDialog(
                     path = null
                     pendingCopyUri = picked
                     pendingCopyName = display
-                    resolveNote = "Could not resolve a local file path."
+                    resolveNote = tr("Could not resolve a local file path.")
                 }
                 isResolving = false
             }
@@ -1078,7 +1080,7 @@ fun AddItemDialog(
             }
             resolveNote = null
         } else {
-            resolveNote = "Could not resolve folder, type it manually"
+            resolveNote = tr("Could not resolve folder, type it manually")
         }
     }
 
@@ -1102,6 +1104,7 @@ fun AddItemDialog(
         "ISO" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid && !isResolving
         "Disk" -> !path.isNullOrBlank() && diskSizeGB > 0 && name.isNotBlank() && isPathValid
         "Folder" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid
+        "Netboot" -> name.isNotBlank() && Netboot.validate(netbootUrl) && !netbootBusy
         else -> name.isNotBlank()
     }
 
@@ -1110,13 +1113,13 @@ fun AddItemDialog(
             onDismissRequest = {
                 pendingCopyUri = null
                 pendingCopyName = null
-                resolveNote = "Copy cancelled. Nothing was copied."
+                resolveNote = tr("Copy cancelled. Nothing was copied.")
             },
-            title = { Text("Copy file?") },
+            title = { Text(tr("Copy file?")) },
             text = {
                 Text(
-                    "A local file path could not be resolved for this selection. " +
-                        "ISOdroid needs a real file path. Copy the file into app storage now?"
+                    tr("A local file path could not be resolved for this selection. ") +
+                        tr("ISOdroid needs a real file path. Copy the file into app storage now?")
                 )
             },
             confirmButton = {
@@ -1134,15 +1137,15 @@ fun AddItemDialog(
                                 if (name.isBlank()) {
                                     nameForCopy?.let { name = it }
                                 }
-                                resolveNote = "Copied into app storage"
+                                resolveNote = tr("Copied into app storage")
                             } else {
-                                resolveNote = "Could not read this file. Nothing was copied."
+                                resolveNote = tr("Could not read this file. Nothing was copied.")
                             }
                             isResolving = false
                         }
                     }
                 ) {
-                    Text("Copy")
+                    Text(tr("Copy"))
                 }
             },
             dismissButton = {
@@ -1150,10 +1153,10 @@ fun AddItemDialog(
                     onClick = {
                         pendingCopyUri = null
                         pendingCopyName = null
-                        resolveNote = "Copy cancelled. Nothing was copied."
+                        resolveNote = tr("Copy cancelled. Nothing was copied.")
                     }
                 ) {
-                    Text("Cancel")
+                    Text(tr("Cancel"))
                 }
             }
         )
@@ -1161,7 +1164,7 @@ fun AddItemDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add item") },
+        title = { Text(tr("Add item")) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1172,19 +1175,25 @@ fun AddItemDialog(
                     FilterChip(
                         selected = selectedMode == "ISO",
                         onClick = { selectedMode = "ISO" },
-                        label = { Text("ISO") },
+                        label = { Text(tr("ISO")) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedMode == "Disk",
                         onClick = { selectedMode = "Disk" },
-                        label = { Text("Disk") },
+                        label = { Text(tr("Disk")) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = selectedMode == "Folder",
                         onClick = { selectedMode = "Folder" },
-                        label = { Text("Folder") },
+                        label = { Text(tr("Folder")) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedMode == "Netboot",
+                        onClick = { selectedMode = "Netboot" },
+                        label = { Text(tr("Network boot")) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1193,13 +1202,13 @@ fun AddItemDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Display Name *") },
-                    placeholder = { Text("Enter display name") },
+                    label = { Text(tr("Display Name *")) },
+                    placeholder = { Text(tr("Enter display name")) },
                     isError = name.isBlank(),
                     supportingText = {
                         if (name.isBlank()) {
                             Text(
-                                text = "Display name is required",
+                                text = tr("Display name is required"),
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
@@ -1214,28 +1223,28 @@ fun AddItemDialog(
                         OutlinedTextField(
                             value = path ?: "",
                             onValueChange = { path = it },
-                            label = { Text("ISO File Path") },
-                            placeholder = { Text("Enter full path to ISO file") },
+                            label = { Text(tr("ISO File Path")) },
+                            placeholder = { Text(tr("Enter full path to ISO file")) },
                             isError = path.isNullOrBlank() || (!path.isNullOrBlank() && !isPathValid),
                             supportingText = {
                                 if (path.isNullOrBlank()) {
                                     Text(
-                                        text = "ISO file path is required",
+                                        text = tr("ISO file path is required"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else if (isPathValidationLoading) {
                                     Text(
-                                        text = "Checking path...",
+                                        text = tr("Checking path..."),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else if (!isPathValid) {
                                     Text(
-                                        text = "File does not exist",
+                                        text = tr("File does not exist"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else {
                                     Text(
-                                        text = "File exists",
+                                        text = tr("File exists"),
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -1248,7 +1257,7 @@ fun AddItemDialog(
                             enabled = !isResolving,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (isResolving) "Reading file..." else "Browse files")
+                            Text(if (isResolving) tr("Reading file...") else tr("Browse files"))
                         }
                     }
                 } else if (selectedMode == "Disk") {
@@ -1257,28 +1266,28 @@ fun AddItemDialog(
                         OutlinedTextField(
                             value = path ?: "",
                             onValueChange = { path = it },
-                            label = { Text("Folder Path") },
-                            placeholder = { Text("Enter full path to folder for creating disk image") },
+                            label = { Text(tr("Folder Path")) },
+                            placeholder = { Text(tr("Enter full path to folder for creating disk image")) },
                             isError = path.isNullOrBlank() || (!path.isNullOrBlank() && !isPathValid),
                             supportingText = {
                                 if (path.isNullOrBlank()) {
                                     Text(
-                                        text = "Folder path is required",
+                                        text = tr("Folder path is required"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else if (isPathValidationLoading) {
                                     Text(
-                                        text = "Checking path...",
+                                        text = tr("Checking path..."),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else if (!isPathValid) {
                                     Text(
-                                        text = "Folder does not exist",
+                                        text = tr("Folder does not exist"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else {
                                     Text(
-                                        text = "Folder exists",
+                                        text = tr("Folder exists"),
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -1290,7 +1299,7 @@ fun AddItemDialog(
                             onClick = { pickFolder.launch(null) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Browse folders")
+                            Text(tr("Browse folders"))
                         }
                         // Disk size input for disk mode
                         OutlinedTextField(
@@ -1299,13 +1308,13 @@ fun AddItemDialog(
                                 val value = it.toDoubleOrNull()
                                 diskSizeGB = value ?: 0.0
                             },
-                            label = { Text("Disk Size (GB)") },
-                            placeholder = { Text("Enter disk size in GB") },
+                            label = { Text(tr("Disk Size (GB)")) },
+                            placeholder = { Text(tr("Enter disk size in GB")) },
                             isError = diskSizeGB <= 0,
                             supportingText = {
                                 if (diskSizeGB <= 0) {
                                     Text(
-                                        text = "Disk size must be greater than 0",
+                                        text = tr("Disk size must be greater than 0"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
@@ -1314,7 +1323,7 @@ fun AddItemDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Format: ${SettingsRepository.diskFormatLabel(diskFormat)} (change in Settings)",
+                            text = "格式：${SettingsRepository.diskFormatLabel(diskFormat)}（可在设置中更改）",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1324,28 +1333,28 @@ fun AddItemDialog(
                         OutlinedTextField(
                             value = path ?: "",
                             onValueChange = { path = it },
-                            label = { Text("Folder Path") },
-                            placeholder = { Text("Enter full path to the folder to share") },
+                            label = { Text(tr("Folder Path")) },
+                            placeholder = { Text(tr("Enter full path to the folder to share")) },
                             isError = path.isNullOrBlank() || (!path.isNullOrBlank() && !isPathValid),
                             supportingText = {
                                 if (path.isNullOrBlank()) {
                                     Text(
-                                        text = "Folder path is required",
+                                        text = tr("Folder path is required"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else if (isPathValidationLoading) {
                                     Text(
-                                        text = "Checking path...",
+                                        text = tr("Checking path..."),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else if (!isPathValid) {
                                     Text(
-                                        text = "Folder does not exist",
+                                        text = tr("Folder does not exist"),
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 } else {
                                     Text(
-                                        text = "Folder exists",
+                                        text = tr("Folder exists"),
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -1357,13 +1366,47 @@ fun AddItemDialog(
                             onClick = { pickFolder.launch(null) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Browse folders")
+                            Text(tr("Browse folders"))
                         }
                         Text(
-                            text = "Folders are shared over the network (SMB) only.",
+                            text = tr("Folders are shared over the network (SMB) only."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                } else if (selectedMode == "Netboot") {
+                    Column {
+                        OutlinedTextField(
+                            value = netbootUrl,
+                            onValueChange = { netbootUrl = it },
+                            label = { Text(tr("HTTPS link")) },
+                            placeholder = { Text(tr("Enter an HTTPS direct link to a boot file")) },
+                            isError = netbootUrl.isNotBlank() && !Netboot.validate(netbootUrl),
+                            supportingText = {
+                                Text(
+                                    text = tr("Only HTTPS direct links are supported"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = tr("Preset"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Netboot.PRESETS.forEach { preset ->
+                            OutlinedButton(
+                                onClick = {
+                                    netbootUrl = preset.url
+                                    if (name.isBlank()) name = tr(preset.label)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !netbootBusy
+                            ) { Text(tr(preset.label)) }
+                        }
                     }
                 }
 
@@ -1380,24 +1423,41 @@ fun AddItemDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    // Create and add the new item
-                    val newItem = DiskItem(
-                        mode = selectedMode,
-                        path = path,
-                        name = name,
-                        diskSizeGB = diskSizeGB,
-                        network = selectedMode == "Folder"
-                    )
-                    onItemAction(newItem)
+                    if (selectedMode == "Netboot") {
+                        netbootBusy = true
+                        resolveNote = tr("Creating bootable image...")
+                        scope.launch {
+                            val result = Netboot.create(netbootUrl.trim()) { msg ->
+                                scope.launch(Dispatchers.Main) { resolveNote = msg }
+                            }
+                            result.onSuccess { imagePath ->
+                                onItemAction(
+                                    DiskItem(mode = "ISO", path = imagePath, name = name, readOnly = true)
+                                )
+                            }.onFailure { e ->
+                                resolveNote = e.message ?: tr("Download failed")
+                            }
+                            netbootBusy = false
+                        }
+                    } else {
+                        val newItem = DiskItem(
+                            mode = selectedMode,
+                            path = path,
+                            name = name,
+                            diskSizeGB = diskSizeGB,
+                            network = selectedMode == "Folder"
+                        )
+                        onItemAction(newItem)
+                    }
                 },
                 enabled = isAddButtonEnabled
             ) {
-                Text("Add")
+                Text(tr("Add"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(tr("Cancel"))
             }
         }
     )
