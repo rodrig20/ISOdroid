@@ -30,14 +30,28 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Decode keystore
-        run: echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+        id: keystore
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore.bin
+          # The secret may hold a PKCS12 store (the JDK default since Java 9)
+          # or a JKS one. Gradle picks the store type from the file extension,
+          # so name the file after the real format instead of always using
+          # .jks - a PKCS12 read as JKS fails with "Tag number over 30".
+          if keytool -list -keystore keystore.bin -storetype JKS -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+            cp keystore.bin keystore.jks
+            echo "file=keystore.jks" >> "$GITHUB_OUTPUT"
+          else
+            cp keystore.bin keystore.p12
+            echo "file=keystore.p12" >> "$GITHUB_OUTPUT"
+          fi
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       - name: Build release APK
         run: ./gradlew assembleRelease
         env:
-          KEYSTORE_FILE: keystore.jks
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.file }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
