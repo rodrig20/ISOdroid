@@ -58,7 +58,7 @@ fn main() {
 #[derive(Clone)]
 struct Job {
     iface: String,
-    mac: [u8; 6],
+    mac: Option<[u8; 6]>,
     ip: String,
     dhcp_port: u16,
     tftp_port: u16,
@@ -99,7 +99,9 @@ fn load_job(path: &str) -> Result<Job, String> {
         .get("WWW_DIR")
         .cloned()
         .ok_or_else(|| "WWW_DIR missing".to_string())?;
-    let mac = parse_mac(values.get("MAC").map(|v| v.as_str()).unwrap_or(""))?;
+    // The MAC is only used to skip the phone's own DHCP request. Android
+    // hides it from apps, so it may be missing: carry on without it.
+    let mac = parse_mac(values.get("MAC").map(|v| v.as_str()).unwrap_or(""));
 
     Ok(Job {
         iface: values.get("IFACE").cloned().unwrap_or_default(),
@@ -119,14 +121,14 @@ fn number(values: &HashMap<String, String>, key: &str, fallback: u16) -> u16 {
         .unwrap_or(fallback)
 }
 
-fn parse_mac(text: &str) -> Result<[u8; 6], String> {
+fn parse_mac(text: &str) -> Option<[u8; 6]> {
     let mut out = [0u8; 6];
     let parts: Vec<&str> = text.trim().split(':').collect();
     if parts.len() != 6 {
-        return Err(format!("bad MAC {text}"));
+        return None;
     }
     for (index, part) in parts.iter().enumerate() {
-        out[index] = u8::from_str_radix(part, 16).map_err(|_| format!("bad MAC {text}"))?;
+        out[index] = u8::from_str_radix(part, 16).ok()?;
     }
-    Ok(out)
+    Some(out)
 }

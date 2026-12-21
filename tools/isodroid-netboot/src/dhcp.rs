@@ -87,8 +87,10 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
         return None;
     }
     // Never answer the phone's own DHCP client.
-    if request[28..34] == job.mac {
-        return None;
+    if let Some(mac) = job.mac {
+        if request[28..34] == mac {
+            return None;
+        }
     }
     let boot_item = options.get(&43).cloned();
     let boot_query = directed || boot_item.is_some();

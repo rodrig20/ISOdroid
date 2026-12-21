@@ -114,7 +114,11 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                 .filterIsInstance<Inet4Address>()
                 .firstOrNull { !it.isLoopbackAddress }
                 ?.hostAddress ?: continue
-            val mac = nif.hardwareAddress?.joinToString(":") { byte -> "%02x".format(byte) }.orEmpty()
+            // Android hides the MAC from apps, so this can be empty; the
+            // start script reads it from sysfs as root instead.
+            val mac = nif.hardwareAddress
+                ?.joinToString(":") { byte -> "%02x".format(byte.toInt() and 0xff) }
+                .orEmpty()
             return Wifi(nif.name, ip, mac)
         }
         return null

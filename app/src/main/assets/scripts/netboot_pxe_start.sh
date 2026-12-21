@@ -72,10 +72,18 @@ ln -sf "$IMAGE_PATH" "$WWW/$IMAGE_NAME" 2>/dev/null || {
 }
 
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
+
+# Android hides the MAC address from apps, so read it from sysfs as root.
+IFACE_NAME="${IFACE:-wlan0}"
+MAC_ADDR="${MAC:-}"
+if [ -z "$MAC_ADDR" ] && [ -r "/sys/class/net/$IFACE_NAME/address" ]; then
+    MAC_ADDR=$(cat "/sys/class/net/$IFACE_NAME/address" 2>/dev/null | tr -d '\r\n')
+fi
+
 umask 077
 {
-    echo "IFACE=$(sq "${IFACE:-wlan0}")"
-    echo "MAC=$(sq "${MAC:-}")"
+    echo "IFACE=$(sq "$IFACE_NAME")"
+    echo "MAC=$(sq "$MAC_ADDR")"
     echo "IP=$(sq "${IP:-}")"
     echo "HTTP_PORT=$(sq "${HTTP_PORT:-8080}")"
     echo "WWW_DIR=$(sq "$WWW")"
