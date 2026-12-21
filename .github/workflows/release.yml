@@ -11,6 +11,10 @@ permissions:
 jobs:
   build-release:
     runs-on: ubuntu-latest
+    env:
+      # Job level so the steps can check it: a fork without a signing key
+      # skips the signed build instead of failing the run.
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
 
     steps:
       - name: Checkout
@@ -31,6 +35,7 @@ jobs:
 
       - name: Decode keystore
         id: keystore
+        if: env.KEYSTORE_BASE64 != ''
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > keystore.bin
           # The secret may hold a PKCS12 store (the JDK default since Java 9)
@@ -51,6 +56,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       - name: Build release APK
+        if: env.KEYSTORE_BASE64 != ''
         run: ./gradlew assembleRelease
         env:
           KEYSTORE_FILE: ${{ steps.keystore.outputs.file }}
@@ -61,7 +67,12 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: ${{ github.ref_name }}
 
+      - name: No signing key configured
+        if: env.KEYSTORE_BASE64 == ''
+        run: echo "No KEYSTORE_BASE64 secret: skipping the signed release build."
+
       - name: Create GitHub release
+        if: env.KEYSTORE_BASE64 != ''
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/app-release.apk
