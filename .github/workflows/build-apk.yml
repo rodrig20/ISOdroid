@@ -6,7 +6,7 @@ on:
     branches: [ main ]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-apk-${{ github.ref }}
@@ -46,3 +46,18 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="cn-ipxe-latest"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          cp "$APK" "ISOdroid-cn-ipxe-debug.apk"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "ISOdroid-cn-ipxe-debug.apk" --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" "ISOdroid-cn-ipxe-debug.apk" --repo "${{ github.repository }}" \
+              --title "ISOdroid 中文界面 + 一键 iPXE (debug)" \
+              --notes "自动构建 #${{ github.run_number }}：中文界面 + 一键 iPXE 网络启动。Debug 签名，可与正式版并存。"
+          fi
