@@ -953,6 +953,9 @@ fun HomeScreen(
             AddItemDialog(
                 rootManager = rootManager,
                 onDismiss = { showDialog = false },
+                onNotify = { message ->
+                    coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+                },
                 onItemAction = { newItem ->
                     // Add the new item to the repository
                     coroutineScope.launch {
@@ -1021,6 +1024,7 @@ private suspend fun createAndAddDiskItem(
 fun AddItemDialog(
     rootManager: RootManager, // Manager for root operations
     onDismiss: () -> Unit, // Callback for dismissing the dialog
+    onNotify: (String) -> Unit = {}, // Callback for short status messages
     onItemAction: (DiskItem) -> Unit // Callback for when an item is added
 ) {
     val context = LocalContext.current
@@ -1427,10 +1431,11 @@ fun AddItemDialog(
                         netbootBusy = true
                         resolveNote = tr("Creating bootable image...")
                         scope.launch {
-                            val result = Netboot.create(netbootUrl.trim()) { msg ->
+                            val result = Netboot.create(context, rootManager, netbootUrl.trim()) { msg ->
                                 scope.launch(Dispatchers.Main) { resolveNote = msg }
                             }
                             result.onSuccess { imagePath ->
+                                onNotify("${tr("Boot image saved to")} $imagePath")
                                 onItemAction(
                                     DiskItem(mode = "ISO", path = imagePath, name = name, readOnly = true)
                                 )

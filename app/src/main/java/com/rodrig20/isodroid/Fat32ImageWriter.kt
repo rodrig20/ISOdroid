@@ -45,8 +45,15 @@ internal object Fat32ImageWriter {
             if (dataClusters >= needed * 1.1) return Layout(size, fatSectors, dataClusters)
             size *= 2
         }
-        error("Not enough free space")
+        error(tr("Boot file is too large"))
     }
+
+    /**
+     * Size of the image [write] would produce for this payload.
+     * Used to check the free space before writing anything to disk.
+     */
+    fun imageSizeFor(efiBytes: Int, scriptBytes: Int): Int =
+        layoutFor(efiBytes + scriptBytes).imageBytes
 
     private fun put16(b: ByteArray, off: Int, v: Int) {
         b[off] = (v and 0xFF).toByte()

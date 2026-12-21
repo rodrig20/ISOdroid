@@ -148,7 +148,10 @@ private val ZH = mapOf(
     "Unsupported boot file" to "不支持的启动文件",
     "Boot image created" to "已创建启动镜像",
     "Image already exists" to "镜像已存在",
-    "Not enough free space" to "存储空间不足"
+    "Not enough free space" to "存储空间不足",
+    "No writable storage location" to "没有可写入的存储位置",
+    "Boot file is too large" to "启动文件过大",
+    "Boot image saved to" to "启动镜像已保存到"
 )
 
 /** Translate a UI label when the device language is Chinese. */
