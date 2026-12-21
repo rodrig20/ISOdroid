@@ -52,7 +52,7 @@ internal object Fat32ImageWriter {
      * Size of the image [write] would produce for this payload.
      * Used to check the free space before writing anything to disk.
      */
-    fun imageSizeFor(efiBytes: Int, scriptBytes: Int): Int =
+    fun imageSizeFor(efiBytes: Int, scriptBytes: Int = 0): Int =
         layoutFor(efiBytes + scriptBytes).imageBytes
 
     private fun put16(b: ByteArray, off: Int, v: Int) {

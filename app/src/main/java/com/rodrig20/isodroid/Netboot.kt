@@ -71,7 +71,7 @@ internal object Netboot {
                         val loader = download(LOADER_URL)
                         onProgress(tr("Creating bootable image..."))
                         val script = "dhcp && chain $url\n".toByteArray(Charsets.US_ASCII)
-                        requireFreeSpace(dir, Fat32ImageWriter.imageSizeFor(loader.size + script.size).toLong())
+                        requireFreeSpace(dir, Fat32ImageWriter.imageSizeFor(loader.size, script.size).toLong())
                         writeImage(out) { Fat32ImageWriter.write(loader, script, it) }
                     }
                     isEfi(data) -> {
