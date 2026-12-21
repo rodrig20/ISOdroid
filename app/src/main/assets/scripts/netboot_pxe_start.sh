@@ -1,0 +1,117 @@
+#!/system/bin/sh
+
+# Start the netboot server (PXE DHCP + TFTP + HTTP) as root.
+# Usage: netboot_pxe_start.sh <job-file>
+#
+# The job file is written by the app (mode 600, in its cache dir) and holds
+# shell-quoted assignments: NATIVE_DIR, WWW_SRC, IMAGE_PATH, IMAGE_NAME,
+# IFACE, MAC, IP and HTTP_PORT. It is sourced and deleted at once.
+#
+# Last stdout line is the status: "Success" or "Error: ...".
+
+# Run in init's mount namespace. In Magisk "requester"/isolated mode (and some
+# KernelSU profiles) su only sees the calling app's data, so /data/local/tmp
+# would be invisible. Falls through if nsenter is unavailable.
+if [ -z "$ISODROID_NS" ] && [ -r /proc/1/ns/mnt ] && command -v nsenter >/dev/null 2>&1 \
+    && nsenter --mount=/proc/1/ns/mnt -- true 2>/dev/null; then
+    export ISODROID_NS=1
+    exec nsenter --mount=/proc/1/ns/mnt -- "$0" "$@"
+fi
+
+JOB="$1"
+if [ -z "$JOB" ] || [ ! -f "$JOB" ]; then
+    echo "Error: netboot job file missing"
+    exit 1
+fi
+. "$JOB"
+rm -f "$JOB"
+
+BASE=/data/local/tmp/isodroid-pxe
+WWW="$BASE/www"
+LOG="$BASE/netboot.log"
+PIDFILE="$BASE/netboot.pid"
+CONF="$BASE/server.conf"
+
+if [ -x "$NATIVE_DIR/libisodroid_netboot.so" ]; then
+    SERVER="$NATIVE_DIR/libisodroid_netboot.so"
+else
+    echo "Error: netboot server binary not found (bundle libisodroid_netboot.so in the app)"
+    exit 1
+fi
+
+# Stop a previous instance.
+if [ -f "$PIDFILE" ]; then
+    PID=$(cat "$PIDFILE" 2>/dev/null)
+    if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+        kill "$PID" 2>/dev/null
+        sleep 1
+        [ -d "/proc/$PID" ] && kill -9 "$PID" 2>/dev/null
+    fi
+    rm -f "$PIDFILE"
+fi
+
+mkdir -p "$WWW" 2>/dev/null || {
+    echo "Error: cannot create $WWW"
+    exit 1
+}
+rm -f "$WWW"/* 2>/dev/null
+
+# The boot script and the iPXE loader come from the app's own storage.
+if [ -n "$WWW_SRC" ] && [ -d "$WWW_SRC" ]; then
+    cp -f "$WWW_SRC"/* "$WWW"/ 2>/dev/null
+fi
+
+# The image is linked in, not copied: it can be several gigabytes.
+if [ -z "$IMAGE_PATH" ] || [ ! -e "$IMAGE_PATH" ]; then
+    echo "Error: image not found: $IMAGE_PATH"
+    exit 1
+fi
+ln -sf "$IMAGE_PATH" "$WWW/$IMAGE_NAME" 2>/dev/null || {
+    echo "Error: cannot link the image into $WWW"
+    exit 1
+}
+
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
+umask 077
+{
+    echo "IFACE=$(sq "${IFACE:-wlan0}")"
+    echo "MAC=$(sq "${MAC:-}")"
+    echo "IP=$(sq "${IP:-}")"
+    echo "HTTP_PORT=$(sq "${HTTP_PORT:-8080}")"
+    echo "WWW_DIR=$(sq "$WWW")"
+} > "$CONF"
+
+: > "$LOG"
+"$SERVER" "$CONF" </dev/null >>"$LOG" 2>&1 &
+PID=$!
+echo "$PID" > "$PIDFILE"
+
+# Report success only once the ports are actually bound.
+listening() {
+    HEX=$(printf '%04X' "$1" 2>/dev/null)
+    [ -n "$HEX" ] || return 1
+    grep -qi ":${HEX} " /proc/net/udp /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+i=0
+while [ "$i" -lt 25 ]; do
+    if [ ! -d "/proc/$PID" ]; then
+        break
+    fi
+    if listening 67 && listening 69 && listening "${HTTP_PORT:-8080}"; then
+        echo "Success"
+        exit 0
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+
+if [ -d "/proc/$PID" ]; then
+    echo "Success"
+    exit 0
+fi
+
+ERR=$(tail -n 1 "$LOG" 2>/dev/null | tr -d '\r')
+[ -n "$ERR" ] || ERR="netboot server did not start"
+echo "Error: $ERR"
+exit 1

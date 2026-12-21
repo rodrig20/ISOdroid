@@ -262,6 +262,7 @@ fun SettingsScreen(
             )
 
             com.rodrig20.isodroid.network.SmbSettingsSection(rootManager, snackbarHostState)
+            com.rodrig20.isodroid.network.PxeSettingsSection(rootManager, snackbarHostState)
             Divider()
             SectionHeader(tr("Debug"))
             PreferenceRow(

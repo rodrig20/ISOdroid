@@ -151,7 +151,17 @@ private val ZH = mapOf(
     "Not enough free space" to "存储空间不足",
     "No writable storage location" to "没有可写入的存储位置",
     "Boot file is too large" to "启动文件过大",
-    "Boot image saved to" to "启动镜像已保存到"
+    "Boot image saved to" to "启动镜像已保存到",
+    "Network boot server" to "网络启动服务",
+    "Image to serve" to "对外提供的镜像",
+    "No image selected" to "尚未选择镜像",
+    "Start network boot" to "启动网络启动服务",
+    "Stop network boot" to "停止网络启动服务",
+    "Running. Boot from the network on the other computer." to "运行中，在其他电脑上选择网络启动即可。",
+    "The phone has to be on Wi-Fi" to "手机需要连接到 Wi-Fi",
+    "Serves over the local network" to "通过局域网提供服务",
+    "Boot URL" to "启动地址",
+    "Add an ISO or disk image to the list first." to "请先在列表中添加 ISO 或磁盘镜像。"
 )
 
 /** Translate a UI label when the device language is Chinese. */

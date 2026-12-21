@@ -32,6 +32,7 @@ internal fun parseResultLine(output: String): String =
 class RootManager(context: Context) {
     private companion object {
         const val SMB_SCRIPT_TIMEOUT_MS = 30_000L
+        const val NETBOOT_SCRIPT_TIMEOUT_MS = 30_000L
     }
 
     private val appContext = context.applicationContext
@@ -729,6 +730,15 @@ class RootManager(context: Context) {
         // SMB failures used to be a bare "Error: ..." with no daemon context.
         if (result.startsWith("Error")) logSmbFailureContext(scriptName)
         return result
+    }
+
+    /**
+     * Runs one of the netboot scripts from assets/scripts as root.
+     * @return The script's trailing status line ("Success", "Error: ...")
+     */
+    suspend fun runNetbootScript(scriptName: String, args: List<String> = emptyList()): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        return resultLine(runScriptAsRoot(scriptName, args, timeoutMs = NETBOOT_SCRIPT_TIMEOUT_MS))
     }
 
     /**

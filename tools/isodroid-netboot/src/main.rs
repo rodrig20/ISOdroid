@@ -1,0 +1,132 @@
+//! Root-run helper that turns the phone into a netboot server.
+//!
+//! The app hands over a job file with the interface to serve on, the address
+//! to advertise and the directory that holds the iPXE loader, the boot script
+//! and the image to serve. The helper then
+//!
+//!  - answers PXE DHCP queries (proxy mode: the router keeps assigning
+//!    addresses, the helper only adds the boot file options),
+//!  - serves the iPXE loader over TFTP,
+//!  - serves the boot script and the image over HTTP.
+//!
+//! It stays in the foreground and is killed by the start script.
+
+mod dhcp;
+mod http;
+mod job;
+mod net;
+mod tftp;
+
+use std::collections::HashMap;
+use std::fs;
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
+        eprintln!("usage: isodroid_netboot <job-file>");
+        std::process::exit(2);
+    }
+    let job = match load_job(&args[1]) {
+        Ok(job) => job,
+        Err(err) => {
+            eprintln!("job: {err}");
+            std::process::exit(1);
+        }
+    };
+    let job = Arc::new(job);
+    println!("Ready {} {}", job.ip, job.http_port);
+
+    let mut workers = Vec::new();
+    {
+        let shared = job.clone();
+        workers.push(thread::spawn(move || dhcp::serve(shared)));
+    }
+    {
+        let shared = job.clone();
+        workers.push(thread::spawn(move || tftp::serve(shared)));
+    }
+    {
+        let shared = job.clone();
+        workers.push(thread::spawn(move || http::serve(shared)));
+    }
+    for worker in workers {
+        let _ = worker.join();
+    }
+}
+
+struct Job {
+    iface: String,
+    mac: [u8; 6],
+    ip: String,
+    dhcp_port: u16,
+    tftp_port: u16,
+    http_port: u16,
+    www_dir: String,
+}
+
+/// Reads the job file. Values are plain KEY=VALUE lines with optional single
+/// quotes, the same shape the SMB server job uses.
+fn load_job(path: &str) -> Result<Job, String> {
+    let text = fs::read_to_string(path).map_err(|err| format!("read {path}: {err}"))?;
+    // Nothing in the job file is secret, but it must not stay behind.
+    let _ = fs::remove_file(path);
+
+    let mut values: HashMap<String, String> = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = match line.split_once('=') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let value = value.trim();
+        let value = match value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+            Some(inner) => inner,
+            None => value,
+        };
+        values.insert(key.trim().to_string(), value.to_string());
+    }
+
+    let ip = values
+        .get("IP")
+        .cloned()
+        .ok_or_else(|| "IP missing".to_string())?;
+    let www_dir = values
+        .get("WWW_DIR")
+        .cloned()
+        .ok_or_else(|| "WWW_DIR missing".to_string())?;
+    let mac = parse_mac(values.get("MAC").map(|v| v.as_str()).unwrap_or(""))?;
+
+    Ok(Job {
+        iface: values.get("IFACE").cloned().unwrap_or_default(),
+        mac,
+        ip,
+        dhcp_port: number(&values, "DHCP_PORT", 67),
+        tftp_port: number(&values, "TFTP_PORT", 69),
+        http_port: number(&values, "HTTP_PORT", 8080),
+        www_dir,
+    })
+}
+
+fn number(values: &HashMap<String, String>, key: &str, fallback: u16) -> u16 {
+    values
+        .get(key)
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(fallback)
+}
+
+fn parse_mac(text: &str) -> Result<[u8; 6], String> {
+    let mut out = [0u8; 6];
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    if parts.len() != 6 {
+        return Err(format!("bad MAC {text}"));
+    }
+    for (index, part) in parts.iter().enumerate() {
+        out[index] = u8::from_str_radix(part, 16).map_err(|_| format!("bad MAC {text}"))?;
+    }
+    Ok(out)
+}
