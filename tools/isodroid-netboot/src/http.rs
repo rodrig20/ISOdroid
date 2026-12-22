@@ -5,7 +5,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::io::AsRawFd;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The size of the socket buffers. The client asks for the disk in small
 /// pieces, so a small buffer makes the transfer crawl.
@@ -51,6 +51,8 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream.try_clone()?;
     let mut requests: u64 = 0;
+    let mut served: u64 = 0;
+    let started = Instant::now();
     loop {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
         let mut request_line = String::new();
@@ -126,7 +128,18 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
         // are written to the log, it would fill the phone otherwise.
         requests += 1;
         if requests == 1 || requests % 1000 == 0 {
-            eprintln!("http: {method} {path} -> 200 ({size} bytes, request {requests})");
+            // The speed of the server tells whether the network or the
+            // server is the slow part.
+            let seconds = started.elapsed().as_secs_f64();
+            let speed = if seconds > 0.0 {
+                (served as f64 / 1024.0 / 1024.0) / seconds
+            } else {
+                0.0
+            };
+            eprintln!(
+                "http: {method} {path} -> 200 ({size} bytes, request {requests}, {:.2} MB/s)",
+                speed
+            );
         }
         let (start, end) = match range {
             Some((start, end)) => {
@@ -178,6 +191,7 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
                 break;
             }
             writer.write_all(&chunk[..read])?;
+            served += read as u64;
             remaining -= read as u64;
         }
         writer.flush()?;
