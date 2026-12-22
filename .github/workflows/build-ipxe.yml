@@ -34,27 +34,28 @@ jobs:
         working-directory: ipxe-2.0.0/src
         run: |
           make bin/undionly.kpxe EMBED=embed.ipxe
-          mkdir -p out
-          cp bin/undionly.kpxe out/undionly.kpxe
-          file out/undionly.kpxe
-          sha256sum out/undionly.kpxe
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp bin/undionly.kpxe "$GITHUB_WORKSPACE/out/undionly.kpxe"
+          file "$GITHUB_WORKSPACE/out/undionly.kpxe"
+          sha256sum "$GITHUB_WORKSPACE/out/undionly.kpxe"
 
       - name: Build the UEFI x86_64 loader
         working-directory: ipxe-2.0.0/src
         run: |
           make bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe
-          cp bin-x86_64-efi/ipxe.efi out/ipxe-x86_64.efi
-          sha256sum out/ipxe-x86_64.efi
+          cp bin-x86_64-efi/ipxe.efi "$GITHUB_WORKSPACE/out/ipxe-x86_64.efi"
+          sha256sum "$GITHUB_WORKSPACE/out/ipxe-x86_64.efi"
 
       - name: Build the UEFI arm64 loader
         working-directory: ipxe-2.0.0/src
         run: |
           make CROSS_COMPILE=aarch64-linux-gnu- bin-arm64-efi/ipxe.efi EMBED=embed.ipxe
-          cp bin-arm64-efi/ipxe.efi out/ipxe-arm64.efi
-          sha256sum out/ipxe-arm64.efi
+          cp bin-arm64-efi/ipxe.efi "$GITHUB_WORKSPACE/out/ipxe-arm64.efi"
+          sha256sum "$GITHUB_WORKSPACE/out/ipxe-arm64.efi"
 
       - name: Upload the loaders
         uses: actions/upload-artifact@v4
         with:
           name: isodroid-ipxe
           path: out
+          if-no-files-found: error
