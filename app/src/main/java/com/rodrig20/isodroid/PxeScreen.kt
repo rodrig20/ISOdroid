@@ -1,5 +1,8 @@
 package com.rodrig20.isodroid
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -48,8 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.network.PxeConfig
+import com.rodrig20.isodroid.network.PxeKeepAliveService
 import com.rodrig20.isodroid.network.PxeServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -85,6 +90,10 @@ fun PxeScreen(rootManager: RootManager) {
     var logText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* The foreground service still starts; only the shade entry may be hidden. */ }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch(Dispatchers.IO) {
@@ -115,6 +124,8 @@ fun PxeScreen(rootManager: RootManager) {
             val tail = server.logTail()
             running = r
             status = tail
+            // Do not leave the wake/wifi locks held if the daemon died.
+            if (!r) PxeKeepAliveService.stop(context)
         }
     }
 
@@ -358,6 +369,12 @@ fun PxeScreen(rootManager: RootManager) {
             ) { Text(tr("Save config"), style = MaterialTheme.typography.labelMedium) }
             Button(
                 onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                     busy = true
                     scope.launch {
                         val cfg = currentConfig()

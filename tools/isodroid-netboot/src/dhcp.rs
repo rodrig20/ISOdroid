@@ -40,6 +40,9 @@ pub fn serve(job: Job) {
                 return;
             }
         };
+        // Log at the UDP layer too, before any DHCP parsing: if this line is
+        // missing the phone never received the broadcast at all.
+        eprintln!("dhcp: udp {len} bytes on {}", job.dhcp_port);
         if let Some(reply) = build_reply(&buffer[..len], &job, false, &mut leases) {
             let _ = socket.send_to(&reply, target(&buffer[..len]));
         }
@@ -55,6 +58,7 @@ fn query_loop(socket: UdpSocket, job: Job) {
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         };
+        eprintln!("dhcp: udp {len} bytes on {QUERY_PORT}");
         if let Some(reply) = build_reply(&buffer[..len], &job, true, &mut leases) {
             let _ = socket.send_to(&reply, target(&buffer[..len]));
         }

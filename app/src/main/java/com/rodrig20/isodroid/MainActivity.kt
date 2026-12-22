@@ -426,6 +426,7 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("ISOdroid") },
+                modifier = Modifier.height(48.dp),
                 actions = {
                     if (pagerState.currentPage == 0) {
                         IconButton(onClick = { orderDialog = true }) {
@@ -450,12 +451,12 @@ fun HomeScreen(
         Column(modifier = Modifier.padding(paddingValues)) {
             TabRow(
                 selectedTabIndex = pagerState.currentPage,
-                modifier = Modifier.height(40.dp)
+                modifier = Modifier.height(34.dp)
             ) {
                 Tab(
                     selected = pagerState.currentPage == 0,
                     onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text(tr("Items")) }
+                    text = { Text("USB") }
                 )
                 Tab(
                     selected = pagerState.currentPage == 1,
@@ -472,8 +473,8 @@ fun HomeScreen(
                 val smbColor =
                     if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -517,7 +518,7 @@ fun HomeScreen(
                     }
                 }
             }
-            item { SectionHeader(tr("Disk images"), topPadding = 6.dp) }
+            item { SectionHeader(tr("Disk images"), topPadding = 3.dp) }
             if (itemList.isEmpty()) {
                 item {
                     PreferenceRow(

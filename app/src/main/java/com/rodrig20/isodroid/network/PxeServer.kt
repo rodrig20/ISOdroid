@@ -156,6 +156,9 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
             job.writeText(buildJob(cfg, www, w))
             val result = rootManager.runNetbootScript("netboot_pxe_start.sh", listOf(job.absolutePath))
             IsoLog.i("pxe start: -> $result")
+            // Keep the screen on and the Wi-Fi radio out of its broadcast-
+            // filtering sleep state for as long as the daemon runs.
+            if (result.startsWith("Success")) PxeKeepAliveService.start(appContext)
             result
         } finally {
             job.delete()
@@ -167,6 +170,7 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         start(loadConfig().copy(imagePath = entry.path, imageName = entry.name))
 
     suspend fun stop(): String {
+        PxeKeepAliveService.stop(appContext)
         val result = rootManager.runNetbootScript("netboot_pxe_stop.sh")
         IsoLog.i("pxe stop: -> $result")
         return result

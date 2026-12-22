@@ -198,7 +198,10 @@ private val ZH = mapOf(
     "Custom" to "自定义",
     "View log" to "查看日志",
     "Server log" to "服务日志",
-    "Refresh" to "刷新"
+    "Refresh" to "刷新",
+    "PXE server" to "PXE 服务",
+    "PXE server running" to "PXE 服务运行中",
+    "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播"
 )
 
 /** Translate a UI label when the device language is Chinese. */
