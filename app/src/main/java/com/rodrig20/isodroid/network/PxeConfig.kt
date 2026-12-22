@@ -30,8 +30,14 @@ data class PxeConfig(
         /** The app fills the boot commands of the files on the phone in here. */
         const val AUTO_HANDLERS_MARKER = "# ISOdroid:auto-handlers"
 
-        /** The language of the menu, so the app can show the right one. */
+        /** The language of the menu. Only English works on an old BIOS. */
         const val MENU_LANG_EN = "# ISOdroid:menu-lang=en"
+
+        /**
+         * A Chinese menu is unusable: iPXE draws the text with the font of
+         * the BIOS and that font has no Chinese characters. A script that was
+         * switched to Chinese is replaced by the English one.
+         */
         const val MENU_LANG_ZH = "# ISOdroid:menu-lang=zh"
 
         /**
@@ -117,86 +123,6 @@ data class PxeConfig(
             "echo   - The image does not fit this boot type",
             "echo",
             "echo Current network status:",
-            "echo   IP: \${net0/ip}",
-            "echo   Gateway: \${net0/gateway}",
-            "echo   Server: \${base-url}",
-            "sleep 5",
-            "shell",
-            "",
-            AUTO_HANDLERS_MARKER
-        ).joinToString("\n", postfix = "\n")
-
-        /**
-         * The same menu in Chinese.
-         *
-         * iPXE draws the text with the font of the firmware. A BIOS with a
-         * Chinese font shows the Chinese menu, an old BIOS without Chinese
-         * characters shows boxes. The app lets the user switch back to the
-         * English menu at any time.
-         */
-        val DEFAULT_SCRIPT_ZH = listOf(
-            "#!ipxe",
-            "# ISOdroid 启动菜单。",
-            "# 手机通过 HTTP 和 TFTP 提供文件。App 里“启动文件”列表的每个文件都会",
-            "# 自动出现在这个菜单中，并通过 HTTP 引导，文件多大都可以。",
-            "#",
-            "# 注意：iPXE 用 BIOS/固件自带的点阵字库画字。老 BIOS 没有汉字，菜单里",
-            "# 的中文会显示成方块，这时可以在 App 里把菜单语言切回 English。",
-            MENU_LANG_ZH,
-            "isset \${net0/ip} || dhcp || goto failed",
-            "set menu-timeout 600000",
-            "set base-url __SERVER__",
-            "set default-item __DEFAULT__",
-            "",
-            ":menu",
-            "menu ISOdroid 启动菜单",
-            AUTO_FILES_MARKER,
-            "item --gap -- 工具",
-            "item config        显示网络配置",
-            "item shell         iPXE 命令行",
-            "item reboot        重启电脑",
-            "item poweroff      关机",
-            "item exit          从本地硬盘启动",
-            "choose --timeout \${menu-timeout} --default \${default-item} selected || goto exit",
-            "goto \${selected}",
-            "",
-            ":config",
-            "config",
-            "goto menu",
-            "",
-            ":shell",
-            "echo 正在进入 iPXE 命令行，输入 \"exit\" 返回菜单。",
-            "shell",
-            "goto menu",
-            "",
-            ":reboot",
-            "reboot",
-            "",
-            ":poweroff",
-            "poweroff",
-            "",
-            ":exit",
-            "iseq \${platform} efi && exit ||",
-            "sanboot --no-describe --drive 0x80 || goto local_boot_failed",
-            "",
-            ":local_boot_failed",
-            "echo 本地启动失败，进入命令行...",
-            "sleep 3",
-            "shell",
-            "",
-            ":failed",
-            "imgfree",
-            "echo",
-            "echo ##############################################",
-            "echo #              启动失败                     #",
-            "echo ##############################################",
-            "echo",
-            "echo 可能的原因：",
-            "echo   - 电脑没有拿到地址",
-            "echo   - 手机上没有这个文件",
-            "echo   - 镜像与启动方式不匹配",
-            "echo",
-            "echo 当前网络状态：",
             "echo   IP: \${net0/ip}",
             "echo   Gateway: \${net0/gateway}",
             "echo   Server: \${base-url}",

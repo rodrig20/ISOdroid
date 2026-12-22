@@ -84,8 +84,6 @@ fun PxeScreen(rootManager: RootManager) {
     var httpPort by remember { mutableStateOf(saved.httpPort.toString()) }
     var bootFile by remember { mutableStateOf(saved.bootFile) }
     var script by remember { mutableStateOf(saved.script) }
-    // The menu of the script is English or Chinese, the app shows the chip.
-    val menuChinese = script.contains(PxeConfig.MENU_LANG_ZH)
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var ifaceMenu by remember { mutableStateOf(false) }
@@ -130,7 +128,8 @@ fun PxeScreen(rootManager: RootManager) {
         // installers of Debian and Alpine in it. It is replaced by the short
         // menu of this version, so an update gives the same menu as a fresh
         // install.
-        val replaced = script.contains(PxeConfig.OLD_SCRIPT_MARKER)
+        val replaced = script.contains(PxeConfig.OLD_SCRIPT_MARKER) ||
+            script.contains(PxeConfig.MENU_LANG_ZH)
         if (replaced) {
             script = PxeConfig.DEFAULT_SCRIPT
         }
@@ -320,29 +319,12 @@ fun PxeScreen(rootManager: RootManager) {
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("iPXE boot script"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                script = if (menuChinese) PxeConfig.DEFAULT_SCRIPT_ZH else PxeConfig.DEFAULT_SCRIPT
-            }) {
+            TextButton(onClick = { script = PxeConfig.DEFAULT_SCRIPT }) {
                 Text(tr("Restore default script"), style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = { scriptDraft = script; scriptDialog = true }) {
                 Text(tr("Edit script"), style = MaterialTheme.typography.labelSmall)
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Menu language"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            FilterChip(
-                selected = !menuChinese,
-                onClick = { script = PxeConfig.DEFAULT_SCRIPT },
-                label = { Text("English", style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = menuChinese,
-                onClick = { script = PxeConfig.DEFAULT_SCRIPT_ZH },
-                label = { Text("中文", style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.weight(1f)
-            )
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {

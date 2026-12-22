@@ -202,7 +202,6 @@ private val ZH = mapOf(
     "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播",
     "Diagnostics" to "诊断",
     "All interfaces" to "全部接口",
-    "Menu language" to "菜单语言",
     "Menu updated" to "菜单已更新",
     "If the PC does not boot, check the router for AP isolation and try the full DHCP mode." to "如果电脑无法启动，请检查路由器是否开启了 AP/客户端隔离，并尝试「完整 DHCP」模式。"
 )
