@@ -50,7 +50,7 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                     .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
                     ?: return@mapNotNull null
                 val prefix = nif.interfaceAddresses
-                    .firstOrNull { it.address == addr }?.networkPrefixLength ?: 24
+                    .firstOrNull { it.address == addr }?.networkPrefixLength?.toInt() ?: 24
                 val mac = runCatching {
                     nif.hardwareAddress?.joinToString(":") { "%02x".format(it.toInt() and 0xff) }.orEmpty()
                 }.getOrDefault("")
