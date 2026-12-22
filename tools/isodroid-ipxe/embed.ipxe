@@ -2,10 +2,16 @@
 # ISOdroid: the boot menu lives on the phone. This loader only fetches it,
 # so a file that is added or changed on the phone shows up in the menu
 # right away.
-isset ${net0/ip} || dhcp || goto failed
-# The phone is the proxy DHCP server. The next server of the lease can be
-# the router, so both are tried.
-chain tftp://${proxydhcp/next-server}/boot.ipxe || chain tftp://${next-server}/boot.ipxe || goto failed
+#
+# The phone answers as a proxy DHCP server. The DHCP run below is needed
+# even when the network is already up: only then iPXE knows the offer of
+# the phone and with it the address of the phone. The next server of the
+# lease is the router and cannot be used for the menu.
+dhcp || echo The DHCP request did not answer.
+
+isset ${proxydhcp/next-server} && chain tftp://${proxydhcp/next-server}/boot.ipxe
+isset ${next-server} && chain tftp://${next-server}/boot.ipxe
+goto failed
 
 :failed
 echo The boot menu of the phone could not be loaded.
