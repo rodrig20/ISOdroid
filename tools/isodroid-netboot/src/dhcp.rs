@@ -30,6 +30,7 @@ pub fn serve(job: Job) {
         thread::spawn(move || query_loop(query, shared));
     }
     let mut buffer = [0u8; 1500];
+    let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
     loop {
         let (len, _) = match socket.recv_from(&mut buffer) {
             Ok(value) => value,
@@ -39,7 +40,7 @@ pub fn serve(job: Job) {
                 return;
             }
         };
-        if let Some(reply) = build_reply(&buffer[..len], &job, false) {
+        if let Some(reply) = build_reply(&buffer[..len], &job, false, &mut leases) {
             let _ = socket.send_to(&reply, target(&buffer[..len]));
         }
     }
@@ -47,19 +48,25 @@ pub fn serve(job: Job) {
 
 fn query_loop(socket: UdpSocket, job: Job) {
     let mut buffer = [0u8; 1500];
+    let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
     loop {
         let (len, _) = match socket.recv_from(&mut buffer) {
             Ok(value) => value,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         };
-        if let Some(reply) = build_reply(&buffer[..len], &job, true) {
+        if let Some(reply) = build_reply(&buffer[..len], &job, true, &mut leases) {
             let _ = socket.send_to(&reply, target(&buffer[..len]));
         }
     }
 }
 
-fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
+fn build_reply(
+    request: &[u8],
+    job: &Job,
+    directed: bool,
+    leases: &mut HashMap<[u8; 6], [u8; 4]>,
+) -> Option<Vec<u8>> {
     if request.len() < 240 || request[0] != 1 {
         return None;
     }
@@ -74,7 +81,8 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
     let ciaddr = &request[12..16];
     let configured = ciaddr != [0, 0, 0, 0];
     // A renewal belongs to the router that owns the lease.
-    if configured && message != INFORM {
+    let full = job.dhcp_mode == "full";
+    if configured && message != INFORM && !full {
         return None;
     }
     // Only PXE clients get boot options, everyone else uses the router.
@@ -83,7 +91,7 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
         .map(|value| String::from_utf8_lossy(value).to_uppercase().contains("PXECLIENT"))
         .unwrap_or(false)
         || options.contains_key(&93);
-    if !is_pxe {
+    if !is_pxe && !full {
         return None;
     }
     // Never answer the phone's own DHCP client.
@@ -94,12 +102,27 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
     }
     let boot_item = options.get(&43).cloned();
     let boot_query = directed || boot_item.is_some();
-    if message == REQUEST && !boot_query {
+    if message == REQUEST && !boot_query && !full {
         // The real server confirms the lease; the boot options sent with the
         // offer are what the client boots from.
         return None;
     }
     let server = parse_ipv4(&job.ip)?;
+    // Full DHCP: allocate an address in the server's /24 for this MAC.
+    let assigned = if full {
+        let mut mac = [0u8; 6];
+        mac.copy_from_slice(&request[28..34]);
+        let ip = if let Some(existing) = leases.get(&mac) {
+            *existing
+        } else {
+            let candidate = allocate(&server, leases);
+            leases.insert(mac, candidate);
+            candidate
+        };
+        Some(ip)
+    } else {
+        None
+    };
     let boot_file = boot_file(&options, job);
     let reply_type = if message == DISCOVER { OFFER } else { ACK };
 
@@ -111,7 +134,9 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
     reply[8..10].copy_from_slice(&request[8..10]); // seconds
     reply[10..12].copy_from_slice(&request[10..12]); // flags
     reply[12..16].copy_from_slice(ciaddr);
-    if configured {
+    if let Some(ip) = assigned {
+        reply[16..20].copy_from_slice(&ip);
+    } else if configured {
         // The boot server acknowledges the address the client already has.
         reply[16..20].copy_from_slice(ciaddr);
     }
@@ -125,6 +150,12 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
     let mut payload: Vec<u8> = Vec::new();
     push_option(&mut payload, 53, &[reply_type]);
     push_option(&mut payload, 54, &server); // server identifier
+    if full {
+        push_option(&mut payload, 1, &[255, 255, 255, 0]); // subnet mask
+        push_option(&mut payload, 3, &server); // router = the phone
+        push_option(&mut payload, 6, &[8, 8, 8, 8]); // DNS
+        push_option(&mut payload, 51, &[0, 0, 14, 16]); // 1 h lease
+    }
     if let Some(client_id) = options.get(&61) {
         push_option(&mut payload, 61, client_id);
     }
@@ -151,6 +182,9 @@ fn build_reply(request: &[u8], job: &Job, directed: bool) -> Option<Vec<u8>> {
 /// Picks the boot file. A client that already runs iPXE takes the script URL
 /// directly, everyone else gets the iPXE loader for its architecture.
 fn boot_file(options: &HashMap<u8, Vec<u8>>, job: &Job) -> String {
+    if !job.boot_file.is_empty() {
+        return job.boot_file.clone();
+    }
     let ipxe_hint = options.contains_key(&175)
         || options
             .get(&77)
@@ -170,6 +204,17 @@ fn boot_file(options: &HashMap<u8, Vec<u8>>, job: &Job) -> String {
         Some(11) => "ipxe-arm64.efi".to_string(),
         _ => "ipxe-x86_64.efi".to_string(),
     }
+}
+
+/// First free address in the server's /24 that nobody holds yet.
+fn allocate(server: &[u8; 4], leases: &HashMap<[u8; 6], [u8; 4]>) -> [u8; 4] {
+    for last in 100..=200u8 {
+        let candidate = [server[0], server[1], server[2], last];
+        if candidate != *server && !leases.values().any(|ip| *ip == candidate) {
+            return candidate;
+        }
+    }
+    [server[0], server[1], server[2], 100]
 }
 
 /// The reply goes to the client when it already has an address, otherwise it

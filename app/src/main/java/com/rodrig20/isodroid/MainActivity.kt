@@ -9,7 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
@@ -57,7 +61,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -362,7 +370,7 @@ fun NotRootedScreen() {
  * Home screen of the application
  * Displays the list of disk items. USB gadget state is automatic: on when any USB item is active.
  */
-@OptIn(ExperimentalMaterial3Api::class, InternalSerializationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, InternalSerializationApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     isAppEnabled: Boolean, // Kept for preview/compat; USB state is driven by active USB items
@@ -407,11 +415,41 @@ fun HomeScreen(
     val activeUsbCount = itemList.count { !it.network && it.isActive }
     val activeSmbCount = smbConfig.shares.size
 
+    // Two swipeable home pages: the item list and the PXE server page.
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    var sortMode by remember { mutableStateOf(0) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val sortedList = remember(itemList, sortMode) {
+        when (sortMode) {
+            1 -> itemList.sortedBy { it.name.lowercase() }
+            2 -> itemList.sortedBy { it.mode }
+            3 -> itemList.sortedByDescending { it.isActive }
+            else -> itemList
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("ISOdroid") },
                 actions = {
+                    if (pagerState.currentPage == 0) {
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) {
+                                Icon(Icons.Default.Sort, contentDescription = tr("Sort"))
+                            }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                listOf(
+                                    tr("Default order"), tr("By name"), tr("By type"), tr("By status")
+                                ).forEachIndexed { index, label ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = { sortMode = index; sortMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, contentDescription = tr("Settings"))
                     }
@@ -420,12 +458,29 @@ fun HomeScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = tr("Add Item"))
+            if (pagerState.currentPage == 0) {
+                FloatingActionButton(onClick = { showDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = tr("Add Item"))
+                }
             }
         }
     ) { paddingValues ->
-        LazyColumn(modifier = Modifier.padding(paddingValues)) {
+        Column(modifier = Modifier.padding(paddingValues)) {
+            TabRow(selectedTabIndex = pagerState.currentPage) {
+                Tab(
+                    selected = pagerState.currentPage == 0,
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                    text = { Text(tr("Items")) }
+                )
+                Tab(
+                    selected = pagerState.currentPage == 1,
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
+                    text = { Text("PXE") }
+                )
+            }
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                if (page == 0) {
+                    LazyColumn {
             item {
                 val usbColor =
                     if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -488,7 +543,7 @@ fun HomeScreen(
                 }
             }
             // Display all disk items in the list
-            items(items = itemList, key = { it.id }) { item ->
+            items(items = sortedList, key = { it.id }) { item ->
                 // Handle mounting/ejecting of the disk item
                 val onToggle = { newItemState: Boolean ->
                     coroutineScope.launch {
@@ -699,6 +754,11 @@ fun HomeScreen(
             // Bottom spacer so the + button never covers the last row.
             item {
                 Spacer(modifier = Modifier.height(88.dp))
+            }
+                    }
+                } else {
+                    PxeScreen(rootManager)
+                }
             }
         }
 
@@ -1044,8 +1104,6 @@ fun AddItemDialog(
     var resolveNote by remember { mutableStateOf<String?>(null) } // Picker outcome hint
     var pendingCopyUri by remember { mutableStateOf<Uri?>(null) } // Unresolvable URI awaiting copy confirmation
     var pendingCopyName by remember { mutableStateOf<String?>(null) }
-    var netbootUrl by remember { mutableStateOf("") }
-    var netbootBusy by remember { mutableStateOf(false) }
 
     // System file picker: the USB gadget needs a real file path, so the picked content is resolved to a path. If no local path can be resolved, the user is asked before copying into app storage.
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1108,7 +1166,6 @@ fun AddItemDialog(
         "ISO" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid && !isResolving
         "Disk" -> !path.isNullOrBlank() && diskSizeGB > 0 && name.isNotBlank() && isPathValid
         "Folder" -> !path.isNullOrBlank() && name.isNotBlank() && isPathValid
-        "Netboot" -> name.isNotBlank() && Netboot.validate(netbootUrl) && !netbootBusy
         else -> name.isNotBlank()
     }
 
@@ -1192,12 +1249,6 @@ fun AddItemDialog(
                         selected = selectedMode == "Folder",
                         onClick = { selectedMode = "Folder" },
                         label = { Text(tr("Folder")) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = selectedMode == "Netboot",
-                        onClick = { selectedMode = "Netboot" },
-                        label = { Text(tr("Network boot")) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1378,40 +1429,6 @@ fun AddItemDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else if (selectedMode == "Netboot") {
-                    Column {
-                        OutlinedTextField(
-                            value = netbootUrl,
-                            onValueChange = { netbootUrl = it },
-                            label = { Text(tr("HTTPS link")) },
-                            placeholder = { Text(tr("Enter an HTTPS direct link to a boot file")) },
-                            isError = netbootUrl.isNotBlank() && !Netboot.validate(netbootUrl),
-                            supportingText = {
-                                Text(
-                                    text = tr("Only HTTPS direct links are supported"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = tr("Preset"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Netboot.PRESETS.forEach { preset ->
-                            OutlinedButton(
-                                onClick = {
-                                    netbootUrl = preset.url
-                                    if (name.isBlank()) name = tr(preset.label)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !netbootBusy
-                            ) { Text(tr(preset.label)) }
-                        }
-                    }
                 }
 
                 // Picker outcome hint (copied into app storage, errors, ...).
@@ -1427,33 +1444,14 @@ fun AddItemDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (selectedMode == "Netboot") {
-                        netbootBusy = true
-                        resolveNote = tr("Creating bootable image...")
-                        scope.launch {
-                            val result = Netboot.create(context, rootManager, netbootUrl.trim()) { msg ->
-                                scope.launch(Dispatchers.Main) { resolveNote = msg }
-                            }
-                            result.onSuccess { imagePath ->
-                                onNotify("${tr("Boot image saved to")} $imagePath")
-                                onItemAction(
-                                    DiskItem(mode = "ISO", path = imagePath, name = name, readOnly = true)
-                                )
-                            }.onFailure { e ->
-                                resolveNote = e.message ?: tr("Download failed")
-                            }
-                            netbootBusy = false
-                        }
-                    } else {
-                        val newItem = DiskItem(
-                            mode = selectedMode,
-                            path = path,
-                            name = name,
-                            diskSizeGB = diskSizeGB,
-                            network = selectedMode == "Folder"
-                        )
-                        onItemAction(newItem)
-                    }
+                    val newItem = DiskItem(
+                        mode = selectedMode,
+                        path = path,
+                        name = name,
+                        diskSizeGB = diskSizeGB,
+                        network = selectedMode == "Folder"
+                    )
+                    onItemAction(newItem)
                 },
                 enabled = isAddButtonEnabled
             ) {

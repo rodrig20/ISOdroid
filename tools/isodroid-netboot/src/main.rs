@@ -64,6 +64,8 @@ struct Job {
     tftp_port: u16,
     http_port: u16,
     www_dir: String,
+    dhcp_mode: String,
+    boot_file: String,
 }
 
 /// Reads the job file. Values are plain KEY=VALUE lines with optional single
@@ -111,6 +113,8 @@ fn load_job(path: &str) -> Result<Job, String> {
         tftp_port: number(&values, "TFTP_PORT", 69),
         http_port: number(&values, "HTTP_PORT", 8080),
         www_dir,
+        dhcp_mode: values.get("DHCP_MODE").cloned().unwrap_or_else(|| "proxy".to_string()),
+        boot_file: values.get("BOOT_FILE").cloned().unwrap_or_default(),
     })
 }
 

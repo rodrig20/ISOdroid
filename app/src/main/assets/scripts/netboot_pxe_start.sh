@@ -61,15 +61,18 @@ if [ -n "$WWW_SRC" ] && [ -d "$WWW_SRC" ]; then
     cp -f "$WWW_SRC"/* "$WWW"/ 2>/dev/null
 fi
 
-# The image is linked in, not copied: it can be several gigabytes.
-if [ -z "$IMAGE_PATH" ] || [ ! -e "$IMAGE_PATH" ]; then
-    echo "Error: image not found: $IMAGE_PATH"
-    exit 1
+# An image is optional: with only the iPXE script the PC boots the menu.
+# It is linked in, not copied: it can be several gigabytes.
+if [ -n "$IMAGE_PATH" ]; then
+    if [ ! -e "$IMAGE_PATH" ]; then
+        echo "Error: image not found: $IMAGE_PATH"
+        exit 1
+    fi
+    ln -sf "$IMAGE_PATH" "$WWW/$IMAGE_NAME" 2>/dev/null || {
+        echo "Error: cannot link the image into $WWW"
+        exit 1
+    }
 fi
-ln -sf "$IMAGE_PATH" "$WWW/$IMAGE_NAME" 2>/dev/null || {
-    echo "Error: cannot link the image into $WWW"
-    exit 1
-}
 
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
 
@@ -87,6 +90,8 @@ umask 077
     echo "IP=$(sq "${IP:-}")"
     echo "HTTP_PORT=$(sq "${HTTP_PORT:-8080}")"
     echo "WWW_DIR=$(sq "$WWW")"
+    echo "DHCP_MODE=$(sq "${DHCP_MODE:-proxy}")"
+    echo "BOOT_FILE=$(sq "${BOOT_FILE:-}")"
 } > "$CONF"
 
 : > "$LOG"

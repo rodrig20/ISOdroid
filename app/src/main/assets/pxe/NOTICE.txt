@@ -1,0 +1,14 @@
+The three prebuilt iPXE binaries in this folder are unmodified official builds
+downloaded from https://boot.ipxe.org/ :
+
+  ipxe-x86_64.efi  <- https://boot.ipxe.org/x86_64-efi/ipxe.efi
+  ipxe-arm64.efi   <- https://boot.ipxe.org/arm64-efi/ipxe.efi
+  undionly.kpxe    <- https://boot.ipxe.org/undionly.kpxe
+
+iPXE is licensed under the GNU General Public License version 2 (or later).
+These binaries are distributed as an independent, aggregated work alongside
+ISOdroid's MIT-licensed sources; they are not linked into ISOdroid code.
+
+Source code and the full licence text are available at https://ipxe.org/ and
+https://git.ipxe.org/ipxe.git . A written offer for the corresponding source
+can be obtained from the upstream project.

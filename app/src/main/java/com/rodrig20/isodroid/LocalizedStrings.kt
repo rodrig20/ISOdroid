@@ -161,7 +161,32 @@ private val ZH = mapOf(
     "The phone has to be on Wi-Fi" to "手机需要连接到 Wi-Fi",
     "Serves over the local network" to "通过局域网提供服务",
     "Boot URL" to "启动地址",
-    "Add an ISO or disk image to the list first." to "请先在列表中添加 ISO 或磁盘镜像。"
+    "Add an ISO or disk image to the list first." to "请先在列表中添加 ISO 或磁盘镜像。",
+    "Network interface" to "网络接口",
+    "DHCP mode" to "DHCP 模式",
+    "ProxyDHCP" to "ProxyDHCP",
+    "Full DHCP" to "完整 DHCP",
+    "HTTP port" to "HTTP 端口",
+    "TFTP boot file" to "TFTP 启动文件",
+    "Leave blank to pick by client architecture" to "留空按客户端架构自动选择",
+    "iPXE boot script" to "iPXE 启动脚本",
+    "Boot files" to "启动文件",
+    "Built-in" to "内置",
+    "Tap a file to set it as the TFTP boot file" to "点按文件设为 TFTP 启动文件",
+    "Save config" to "保存配置",
+    "Start PXE" to "启动 PXE",
+    "Stop PXE" to "停止 PXE",
+    "PXE running" to "PXE 运行中",
+    "PXE stopped" to "PXE 已停止",
+    "Sort" to "排序",
+    "Default order" to "默认顺序",
+    "By name" to "按名称",
+    "By type" to "按类型",
+    "By status" to "按状态",
+    "Items" to "项目",
+    "PXE" to "PXE",
+    "Config saved" to "配置已保存",
+    "No network interface found" to "未找到可用网络接口"
 )
 
 /** Translate a UI label when the device language is Chinese. */
