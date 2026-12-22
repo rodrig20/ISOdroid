@@ -136,9 +136,16 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
             } else {
                 0.0
             };
+            // The average size of a request and the number of requests per
+            // second show whether the client pulls the image in many small
+            // pieces: that is a latency problem, not a bandwidth problem.
+            let per_request = (served as f64 / requests as f64) / 1024.0;
+            let rate = requests as f64 / seconds.max(0.001);
             eprintln!(
-                "http: {method} {path} -> 200 ({size} bytes, request {requests}, {:.2} MB/s)",
-                speed
+                "http: {method} {path} -> 200 ({size} bytes, request {requests}, {:.2} MB/s, {:.1} KiB/req, {:.0} req/s)",
+                speed,
+                per_request,
+                rate
             );
         }
         let (start, end) = match range {
