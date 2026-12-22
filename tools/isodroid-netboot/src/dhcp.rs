@@ -223,6 +223,19 @@ fn respond(
         return None;
     }
     if !full && !boot_query && message != DISCOVER {
+        // The client tells which offer it picked. When that is another
+        // server, another one on the network answered the discovery
+        // first and the boot of the client goes somewhere else.
+        if message == REQUEST {
+            let ours = Ipv4Addr::from(server);
+            if let Some(picked) = selected {
+                if picked != ours {
+                    eprintln!(
+                        "dhcp: the client took the offer of {picked}, not the one of the phone ({ours})"
+                    );
+                }
+            }
+        }
         // In proxy mode the router owns the address assignment: the phone
         // only answers the discovery with the boot parameters.
         return None;
