@@ -190,9 +190,12 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
 
     /** Full daemon log, for the log dialog (DHCP / TFTP / HTTP activity). */
     suspend fun logFull(): String = withContext(Dispatchers.IO) {
+        // runAsRootForChecking keeps only the last line of the output, so
+        // the shell joins the log with '|' and the UI turns it back into
+        // lines. Without this the dialog shows a single line only.
         rootManager.runAsRootForChecking(
-            listOf("tail -n 60 $BASE/netboot.log 2>/dev/null")
-        ).trim().ifBlank { "(no log yet)" }
+            listOf("tail -n 60 $BASE/netboot.log 2>/dev/null | tr '\\n' '|'")
+        ).replace("|", "\n").trim().ifBlank { "(no log yet)" }
     }
 
     /**
