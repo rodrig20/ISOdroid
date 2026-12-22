@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v*"
+  # The unit tests can be run on their own, without a tag.
+  workflow_dispatch:
 
 permissions:
   contents: write
