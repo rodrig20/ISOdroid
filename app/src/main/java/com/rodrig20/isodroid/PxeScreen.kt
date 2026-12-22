@@ -288,7 +288,7 @@ fun PxeScreen(rootManager: RootManager) {
             )
         }
         Text(
-            text = tr("The screen stays on while the server runs, otherwise the Wi-Fi filters the boot broadcasts."),
+            text = tr("The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big), import a smaller boot file."),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

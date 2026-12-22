@@ -1,13 +1,23 @@
-The three prebuilt iPXE binaries in this folder are unmodified official builds
-downloaded from https://boot.ipxe.org/ :
+The three prebuilt iPXE binaries in this folder are unmodified official
+builds of the iPXE project (https://ipxe.org/):
 
   ipxe-x86_64.efi  <- https://boot.ipxe.org/x86_64-efi/ipxe.efi
   ipxe-arm64.efi   <- https://boot.ipxe.org/arm64-efi/ipxe.efi
-  undionly.kpxe    <- https://boot.ipxe.org/undionly.kpxe
+  undionly.kpxe    <- official iPXE build, taken unmodified from the
+                      netboot-android project
+                      (https://github.com/sky22333/netboot-android)
 
-iPXE is licensed under the GNU General Public License version 2 (or later).
-These binaries are distributed as an independent, aggregated work alongside
-ISOdroid's MIT-licensed sources; they are not linked into ISOdroid code.
+undionly.kpxe is the smaller of the two official builds (70,942 bytes instead
+of 80,934 bytes). The current build from boot.ipxe.org does not fit into the
+free base memory of old PXE option ROMs such as the Intel UNDI PXE-2.1 ROM,
+which then aborts with "PXE-E79: NBP is too big to fit in free base memory".
+The smaller build is the one the upstream project serves and it boots on those
+ROMs.
+
+iPXE is licensed under the GNU General Public License version 2 (or later);
+the licence text is in ipxe-COPYING.txt next to the binaries. These binaries
+are distributed as an independent, aggregated work alongside ISOdroid's
+MIT-licensed sources; they are not linked into ISOdroid code.
 
 Source code and the full licence text are available at https://ipxe.org/ and
 https://git.ipxe.org/ipxe.git . A written offer for the corresponding source

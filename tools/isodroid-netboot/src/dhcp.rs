@@ -39,6 +39,8 @@ struct Relay {
     created: Instant,
     /// Set once the ProxyDHCP fallback offer was sent.
     fallback: bool,
+    /// Set once the DHCP server answered and the reply was relayed.
+    answered: bool,
 }
 
 /// Serves the PXE boot options.
@@ -208,7 +210,9 @@ fn handle_client_request(
     let mut relay = Relay {
         xid,
         mac,
-        server_id: [0, 0, 0, 0],
+        // The REQUEST of the client carries the same transaction id as its
+        // DISCOVER, so the server id the router already gave us survives.
+        server_id: pending.get(&xid).map(|old| old.server_id).unwrap_or([0, 0, 0, 0]),
         boot_file,
         http_boot: is_http,
         arch: options.get(&93).cloned(),
@@ -217,6 +221,7 @@ fn handle_client_request(
         message,
         created: Instant::now(),
         fallback: false,
+        answered: false,
     };
     forward_request(packet, job, &mut relay, upstream);
     pending.insert(xid, relay);
@@ -287,6 +292,8 @@ fn handle_server_reply(
             relay.server_id = [id[0], id[1], id[2], id[3]];
         }
     }
+    // The router answered, so no ProxyDHCP fallback is needed any more.
+    relay.answered = true;
     let reply = build_client_reply(packet, relay, job);
     eprintln!(
         "dhcp: relayed {} to the client (router={} boot={})",
@@ -383,7 +390,7 @@ fn build_proxy_offer(relay: &Relay, job: &Job) -> Vec<u8> {
 fn expire_relays(pending: &mut HashMap<u32, Relay>, job: &Job, socket: &UdpSocket) {
     let expired: Vec<u32> = pending
         .iter()
-        .filter(|(_, relay)| !relay.fallback && relay.created.elapsed() > RELAY_TIMEOUT)
+        .filter(|(_, relay)| !relay.fallback && !relay.answered && relay.created.elapsed() > RELAY_TIMEOUT)
         .map(|(xid, _)| *xid)
         .collect();
     for xid in expired {
@@ -614,7 +621,9 @@ fn target(request: &[u8]) -> SocketAddrV4 {
 fn message_name(code: u8) -> &'static str {
     match code {
         DISCOVER => "DISCOVER",
+        OFFER => "OFFER",
         REQUEST => "REQUEST",
+        ACK => "ACK",
         INFORM => "INFORM",
         _ => "OTHER",
     }
