@@ -2,7 +2,7 @@ use crate::net::{bind_udp, parse_ipv4};
 use crate::Job;
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,8 @@ struct Relay {
     /// transaction id, seconds, flags and client address), copied into the
     /// ProxyDHCP offer the way a real server would.
     header: [u8; 16],
+    /// The client identifier of the request (option 61).
+    client_id: Option<Vec<u8>>,
 }
 
 /// Serves the PXE boot options.
@@ -150,12 +152,9 @@ fn query_loop(socket: UdpSocket, job: Job) {
         }
         eprintln!("dhcp: directed query ({len} bytes) from {peer}");
         if let Some(reply) = build_reply(&buffer[..len], &job, true, &mut leases) {
-            // The PXE client waits for the answer on port 4011.
-            let client = match peer.ip() {
-                IpAddr::V4(addr) => SocketAddrV4::new(addr, QUERY_PORT),
-                IpAddr::V6(_) => continue,
-            };
-            let _ = socket.send_to(&reply, client);
+            // The answer goes back to the endpoint the client used, not to
+            // port 4011: the client waits on the socket it sent from.
+            let _ = socket.send_to(&reply, peer);
         }
     }
 }
@@ -192,8 +191,12 @@ fn handle_client_request(
     mac.copy_from_slice(&packet[28..34]);
     let xid = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
     let boot_file = boot_file(&options, job, is_http);
+    let client_id = options
+        .get(&61)
+        .map(|value| String::from_utf8_lossy(value).to_string())
+        .unwrap_or_default();
     eprintln!(
-        "dhcp: recv {} mac={} arch={:?} class={} boot={}",
+        "dhcp: recv {} mac={} arch={:?} class={} id={} boot={}",
         message_name(message),
         hex_mac(&mac),
         options
@@ -201,6 +204,7 @@ fn handle_client_request(
             .filter(|value| value.len() >= 2)
             .map(|value| u16::from_be_bytes([value[0], value[1]])),
         class,
+        client_id,
         boot_file
     );
     if full {
@@ -240,6 +244,7 @@ fn handle_client_request(
             header.copy_from_slice(&packet[1..17]);
             header
         },
+        client_id: options.get(&61).cloned(),
     };
     if message == DISCOVER {
         let offer = build_proxy_offer(&relay, job);
@@ -393,6 +398,11 @@ fn build_proxy_offer(relay: &Relay, job: &Job) -> Vec<u8> {
     let mut payload: Vec<u8> = Vec::new();
     push_option(&mut payload, 53, &[OFFER]);
     push_option(&mut payload, 54, &phone);
+    // The client identifier has to come back unchanged: a client that sent
+    // one discards an offer that does not carry it.
+    if let Some(client_id) = &relay.client_id {
+        push_option(&mut payload, 61, client_id);
+    }
     if !relay.http_boot {
         push_option(&mut payload, 66, &phone);
     }
@@ -462,15 +472,8 @@ fn build_reply(
         eprintln!("dhcp: ignored non-PXE client (class={class})");
         return None;
     }
-    // A PXE 2.1 discovery carries no boot item, but the answer has to hold
-    // one: it is the boot server list the client is looking for.
-    let boot_item = options.get(&43).cloned().or_else(|| {
-        if directed {
-            Some(default_boot_item())
-        } else {
-            None
-        }
-    });
+    // The boot item of a boot server query is echoed back unchanged.
+    let boot_item = options.get(&43).cloned();
     let boot_file = boot_file(&options, job, is_http);
     let server = parse_ipv4(&job.ip)?;
     let assigned = if full {
@@ -541,7 +544,11 @@ fn build_reply(
         }
     }
     if let Some(item) = boot_item {
-        // PXE 2.1: the boot item is echoed back inside the vendor option.
+        // PXE 2.1 boot server answer: report the address the client
+        // already has and never grant a lease.
+        reply[16..20].copy_from_slice(ciaddr);
+        reply[12..16].copy_from_slice(&[0, 0, 0, 0]);
+        // The boot item is echoed back inside the vendor option.
         let mut vendor = vec![71, item.len() as u8];
         vendor.extend_from_slice(&item);
         vendor.push(255);
@@ -550,11 +557,6 @@ fn build_reply(
     reply.extend_from_slice(&payload);
     reply.push(255);
     Some(reply)
-}
-
-/// The boot item of a PXE 2.1 discovery: the default boot server list.
-fn default_boot_item() -> Vec<u8> {
-    vec![0, 0]
 }
 
 /// Picks the boot file. A client that already runs iPXE takes the script URL
