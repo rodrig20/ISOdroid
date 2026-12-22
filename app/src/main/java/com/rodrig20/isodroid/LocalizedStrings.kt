@@ -201,7 +201,9 @@ private val ZH = mapOf(
     "Refresh" to "刷新",
     "PXE server" to "PXE 服务",
     "PXE server running" to "PXE 服务运行中",
-    "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播"
+    "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播",
+    "Diagnostics" to "诊断",
+    "All interfaces" to "全部接口"
 )
 
 /** Translate a UI label when the device language is Chinese. */

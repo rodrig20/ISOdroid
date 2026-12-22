@@ -88,6 +88,7 @@ fun PxeScreen(rootManager: RootManager) {
     var scriptDraft by remember { mutableStateOf("") }
     var logDialog by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
+    var diagMode by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val notifPermission = rememberLauncherForActivityResult(
@@ -132,7 +133,7 @@ fun PxeScreen(rootManager: RootManager) {
     if (logDialog) {
         AlertDialog(
             onDismissRequest = { logDialog = false },
-            title = { Text(tr("Server log")) },
+            title = { Text(tr(if (diagMode) "Diagnostics" else "Server log")) },
             text = {
                 Text(
                     text = logText,
@@ -148,7 +149,9 @@ fun PxeScreen(rootManager: RootManager) {
             },
             dismissButton = {
                 TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) { logText = server.logFull() }
+                    scope.launch(Dispatchers.IO) {
+                        logText = if (diagMode) server.diagnostics() else server.logFull()
+                    }
                 }) { Text(tr("Refresh")) }
             }
         )
@@ -211,7 +214,15 @@ fun PxeScreen(rootManager: RootManager) {
             }
             TextButton(onClick = {
                 scope.launch {
+                    logText = withContext(Dispatchers.IO) { server.diagnostics() }
+                    diagMode = true
+                    logDialog = true
+                }
+            }) { Text(tr("Diagnostics"), style = MaterialTheme.typography.labelSmall) }
+            TextButton(onClick = {
+                scope.launch {
                     logText = withContext(Dispatchers.IO) { server.logFull() }
+                    diagMode = false
                     logDialog = true
                 }
             }) { Text(tr("View log"), style = MaterialTheme.typography.labelSmall) }
@@ -221,14 +232,19 @@ fun PxeScreen(rootManager: RootManager) {
             Text(tr("Network interface"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
             Box {
                 OutlinedButton(onClick = { ifaceMenu = true }, enabled = !busy) {
-                    val i = ifaces.firstOrNull { it.name == selectedIface }
                     Text(
-                        text = if (i != null) "${i.name} · ${i.label}" else tr("No network interface found"),
+                        text = if (selectedIface.isBlank()) tr("All interfaces")
+                        else ifaces.firstOrNull { it.name == selectedIface }?.let { "${it.name} · ${it.label}" }
+                            ?: tr("No network interface found"),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1
                     )
                 }
                 DropdownMenu(expanded = ifaceMenu, onDismissRequest = { ifaceMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("${tr("All interfaces")} · wlan / rndis / rmnet", style = MaterialTheme.typography.bodySmall) },
+                        onClick = { selectedIface = ""; ifaceMenu = false }
+                    )
                     ifaces.forEach { i ->
                         DropdownMenuItem(
                             text = { Text("${i.name} · ${i.label}", style = MaterialTheme.typography.bodySmall) },

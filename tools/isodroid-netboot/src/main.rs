@@ -35,7 +35,20 @@ fn main() {
         }
     };
     let job = Arc::new(job);
-    println!("Ready {} {}", job.ip, job.http_port);
+    // One line with every binding detail, so the log shows which interface
+    // the daemon actually listens on even before any PC sends a packet.
+    println!(
+        "Ready {} {} | iface={} dhcp={} proxy={} tftp={} http={} mode={} boot={}",
+        job.ip,
+        job.http_port,
+        if job.iface.is_empty() { "all" } else { job.iface.as_str() },
+        job.dhcp_port,
+        4011,
+        job.tftp_port,
+        job.http_port,
+        job.dhcp_mode,
+        if job.boot_file.is_empty() { "auto" } else { job.boot_file.as_str() },
+    );
 
     let mut workers = Vec::new();
     {

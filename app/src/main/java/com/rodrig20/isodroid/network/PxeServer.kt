@@ -195,6 +195,24 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         ).trim().ifBlank { "(no log yet)" }
     }
 
+    /**
+     * One-shot network diagnostics: interfaces, routes, UDP listeners and the
+     * daemon log. runAsRootForChecking returns only the last line, so the
+     * shell joins everything with '|' and the UI turns them back into lines.
+     */
+    suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
+        val cmd =
+            "O=\"=== interfaces === \"\$(ip -4 addr 2>/dev/null | tr '\\n' '|'); " +
+                "O=\"\$O === routes === \"\$(ip route 2>/dev/null | tr '\\n' '|'); " +
+                "O=\"\$O === udp listeners === \"\$(head -25 /proc/net/udp 2>/dev/null | tr '\\n' '|'); " +
+                "O=\"\$O === log === \"\$(tail -n 50 $BASE/netboot.log 2>/dev/null | tr '\\n' '|'); " +
+                "echo \"\$O\" | cut -c1-6000"
+        rootManager.runAsRootForChecking(listOf(cmd))
+            .replace("|", "\n")
+            .trim()
+            .ifBlank { "(no diagnostics)" }
+    }
+
     fun bootUrl(cfg: PxeConfig = loadConfig()): String {
         val ip = address(cfg.iface)?.ip ?: return ""
         return "http://$ip:${cfg.httpPort}/boot.ipxe"
@@ -241,8 +259,10 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         appendLine("WWW_SRC=${shellQuote(www.absolutePath)}")
         appendLine("IMAGE_PATH=${shellQuote(cfg.imagePath)}")
         appendLine("IMAGE_NAME=${shellQuote(if (cfg.imagePath.isBlank()) "" else safeName(cfg.imageName.ifBlank { File(cfg.imagePath).name }))}")
-        appendLine("IFACE=${shellQuote(w.name)}")
-        appendLine("MAC=${shellQuote(w.mac)}")
+        // Empty IFACE means "listen on every interface" (no SO_BINDTODEVICE).
+        // The advertised IP still comes from the preferred (Wi-Fi) interface.
+        appendLine("IFACE=${shellQuote(if (cfg.iface.isBlank()) "" else w.name)}")
+        appendLine("MAC=${shellQuote(if (cfg.iface.isBlank()) "" else w.mac)}")
         appendLine("IP=${shellQuote(w.ip)}")
         appendLine("HTTP_PORT=${cfg.httpPort}")
         appendLine("DHCP_MODE=${shellQuote(cfg.mode)}")

@@ -29,6 +29,11 @@ pub fn serve(job: Job) {
         let shared = job.clone();
         thread::spawn(move || query_loop(query, shared));
     }
+    // Prove the UDP receive path works without waiting for a PC: one short
+    // non-DHCP datagram to our own port, which Linux loops back to local
+    // listeners. If "dhcp: udp ... on 67" never shows up in the log, the
+    // daemon (or the binary) is not the one running.
+    self_test(&job.iface, job.dhcp_port, &job.ip);
     let mut buffer = [0u8; 1500];
     let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
     loop {
@@ -50,6 +55,7 @@ pub fn serve(job: Job) {
 }
 
 fn query_loop(socket: UdpSocket, job: Job) {
+    self_test(&job.iface, QUERY_PORT, &job.ip);
     let mut buffer = [0u8; 1500];
     let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
     loop {
@@ -278,6 +284,24 @@ fn allocate(server: &[u8; 4], leases: &HashMap<[u8; 6], [u8; 4]>) -> [u8; 4] {
 
 /// The reply goes to the client when it already has an address, otherwise it
 /// is broadcast: the ARP entry of a booting PC does not exist yet.
+/// Sends one short non-DHCP datagram to our own listening port at startup.
+/// The payload is deliberately too short to parse as DHCP, so the receive
+/// loop logs it and drops it without sending a fake OFFER onto the network.
+fn self_test(iface: &str, port: u16, ip: &str) {
+    let probe = match bind_udp(iface, 0) {
+        Ok(socket) => socket,
+        Err(err) => {
+            eprintln!("dhcp: self-test probe failed: {err}");
+            return;
+        }
+    };
+    let payload = b"ISODROID_SELFTEST";
+    let _ = probe.send_to(payload, SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
+    if let Ok(address) = ip.parse::<Ipv4Addr>() {
+        let _ = probe.send_to(payload, SocketAddrV4::new(address, port));
+    }
+}
+
 fn target(request: &[u8]) -> SocketAddrV4 {
     let ciaddr = &request[12..16];
     if ciaddr != [0, 0, 0, 0] {

@@ -77,9 +77,9 @@ fi
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
 
 # Android hides the MAC address from apps, so read it from sysfs as root.
-IFACE_NAME="${IFACE:-wlan0}"
-MAC_ADDR="${MAC:-}"
-if [ -z "$MAC_ADDR" ] && [ -r "/sys/class/net/$IFACE_NAME/address" ]; then
+IFACE_NAME="${IFACE-}"
+MAC_ADDR="${MAC-}"
+if [ -n "$IFACE_NAME" ] && [ -z "$MAC_ADDR" ] && [ -r "/sys/class/net/$IFACE_NAME/address" ]; then
     MAC_ADDR=$(cat "/sys/class/net/$IFACE_NAME/address" 2>/dev/null | tr -d '\r\n')
 fi
 
