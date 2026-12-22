@@ -33,6 +33,10 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
+        env:
+          # The number of the build goes into the version code, so an
+          # update of the app is always allowed over an older one.
+          VERSION_CODE: ${{ github.run_number }}
 
       - name: Show APK
         run: |
