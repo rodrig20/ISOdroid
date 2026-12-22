@@ -115,7 +115,7 @@ pub fn serve(job: Job) {
         // Ignore our own traffic: the DHCP client of the phone and the copy
         // of the forwarded request that the broadcast loop hands back.
         if let Some(phone) = parse_ipv4(&job.ip) {
-            if from.ip() == phone {
+            if from.ip() == Ipv4Addr::from(phone) {
                 continue;
             }
         }
@@ -224,7 +224,7 @@ fn forward_request(packet: &[u8], job: &Job, relay: &mut Relay, upstream: &UdpSo
     // giaddr: the phone acts as a relay agent, so the router answers the
     // phone on port 67 instead of the client.
     if let Some(phone) = parse_ipv4(&job.ip) {
-        forward[24..28].copy_from_slice(&phone.octets());
+        forward[24..28].copy_from_slice(&phone);
     }
     // The client picked the phone as its server, but the real server only
     // accepts a request that names it, so put its identifier back.
