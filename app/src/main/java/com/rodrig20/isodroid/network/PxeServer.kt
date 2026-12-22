@@ -2,6 +2,7 @@ package com.rodrig20.isodroid.network
 
 import android.content.Context
 import android.net.Uri
+import android.system.Os
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.util.IsoLog
 import com.rodrig20.isodroid.utils.getDisplayName
@@ -42,6 +43,13 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                 size >= 1024 -> "%.0f KiB".format(size / 1024.0)
                 else -> "$size B"
             }
+
+        /**
+         * A legacy option ROM (the Intel UNDI for example) has only a few
+         * hundred kilobytes of memory for the boot file. Everything above
+         * that has to be loaded by the iPXE script over HTTP.
+         */
+        val tooBigForRom: Boolean get() = !builtIn && size > 1024 * 1024
     }
 
     companion object {
@@ -238,13 +246,22 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
             }
         }
         // User-imported files come last so they can replace a built-in loader.
+        // They are linked and not copied: an image of several gigabytes would
+        // be copied a second time by the start script and the phone would
+        // run out of space.
         customDir().listFiles().orEmpty()
             .filter { it.isFile && !RESERVED.contains(it.name) }
             .forEach { f ->
+                val target = File(www, f.name)
                 try {
-                    f.copyTo(File(www, f.name), overwrite = true)
+                    target.delete()
+                    Os.symlink(f.absolutePath, target.absolutePath)
                 } catch (e: Exception) {
-                    IsoLog.w("pxe: cannot stage ${f.name} -> ${e.message}")
+                    try {
+                        f.copyTo(target, overwrite = true)
+                    } catch (copyError: Exception) {
+                        IsoLog.w("pxe: cannot stage ${f.name} -> ${copyError.message}")
+                    }
                 }
             }
         // The script may point at the phone's own HTTP server; resolve the

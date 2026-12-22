@@ -309,7 +309,7 @@ fun PxeScreen(rootManager: RootManager) {
             )
         }
         Text(
-            text = tr("The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big), import a smaller boot file."),
+            text = tr("The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big) or PXE-E3A (TFTP too many packets), the boot file does not fit into the option ROM: boot the iPXE loader and let the script fetch the image over HTTP."),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -381,9 +381,11 @@ fun PxeScreen(rootManager: RootManager) {
                         maxLines = 1
                     )
                     Text(
-                        "${tr(if (f.builtIn) "Built-in" else "Custom")} · ${f.sizeLabel}",
+                        "${tr(if (f.builtIn) "Built-in" else "Custom")} · ${f.sizeLabel}" +
+                            if (f.tooBigForRom) " · ${tr("Too big for an option ROM")}" else "",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (f.tooBigForRom) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (!f.builtIn) {
                         IconButton(

@@ -204,7 +204,8 @@ private val ZH = mapOf(
     "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播",
     "Diagnostics" to "诊断",
     "All interfaces" to "全部接口",
-    "The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big), import a smaller boot file." to "服务运行期间屏幕保持常亮。如果电脑提示 PXE-E79（NBP 太大），请换一个更小的启动文件。",
+    "The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big) or PXE-E3A (TFTP too many packets), the boot file does not fit into the option ROM: boot the iPXE loader and let the script fetch the image over HTTP." to "服务运行期间屏幕保持常亮。如果电脑提示 PXE-E79（NBP 太大）或 PXE-E3A（TFTP 包过多），说明引导文件超出 option ROM 容量：请让电脑引导 iPXE 加载器，再由脚本通过 HTTP 拉取镜像。",
+    "Too big for an option ROM" to "超出老 option ROM 容量",
     "If the PC does not boot, check the router for AP isolation and try the full DHCP mode." to "如果电脑无法启动，请检查路由器是否开启了 AP/客户端隔离，并尝试「完整 DHCP」模式。"
 )
 

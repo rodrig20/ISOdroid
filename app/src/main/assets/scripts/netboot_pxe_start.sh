@@ -57,8 +57,18 @@ mkdir -p "$WWW" 2>/dev/null || {
 rm -f "$WWW"/* 2>/dev/null
 
 # The boot script and the iPXE loader come from the app's own storage.
+# A linked file stays a link: an image of several gigabytes must not be
+# copied a second time, the phone would run out of space.
 if [ -n "$WWW_SRC" ] && [ -d "$WWW_SRC" ]; then
-    cp -f "$WWW_SRC"/* "$WWW"/ 2>/dev/null
+    for f in "$WWW_SRC"/*; do
+        [ -e "$f" ] || continue
+        base=$(basename "$f")
+        if [ -L "$f" ]; then
+            ln -sf "$f" "$WWW/$base" 2>/dev/null || cp -f "$f" "$WWW/$base"
+        else
+            cp -f "$f" "$WWW/$base"
+        fi
+    done
 fi
 
 # An image is optional: with only the iPXE script the PC boots the menu.
