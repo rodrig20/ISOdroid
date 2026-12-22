@@ -72,22 +72,30 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
      * Imports a file picked by the user into the private boot folder.
      * Returns the name it was stored under, or null on failure.
      */
-    fun addBootFile(uri: Uri): String? = try {
-        val raw = getDisplayName(appContext, uri) ?: uri.lastPathSegment ?: "boot.bin"
-        val name = File(raw).name
-            .replace(Regex("[^A-Za-z0-9._+-]"), "_")
-            .take(80)
-            .ifBlank { "boot.bin" }
-        if (RESERVED.contains(name)) return null
-        val target = File(customDir(), name)
-        appContext.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        IsoLog.i("pxe: imported boot file $name (${target.length()} bytes)")
-        name
-    } catch (e: Exception) {
-        IsoLog.w("pxe: import failed -> ${e.message}")
-        null
+    fun addBootFile(uri: Uri): String? {
+        return try {
+            val raw = getDisplayName(appContext, uri) ?: uri.lastPathSegment ?: "boot.bin"
+            val name = File(raw).name
+                .replace(Regex("[^A-Za-z0-9._+-]"), "_")
+                .take(80)
+                .ifBlank { "boot.bin" }
+            if (RESERVED.contains(name)) {
+                null
+            } else {
+                val target = File(customDir(), name)
+                val input = appContext.contentResolver.openInputStream(uri)
+                if (input == null) {
+                    null
+                } else {
+                    input.use { src -> target.outputStream().use { dst -> src.copyTo(dst) } }
+                    IsoLog.i("pxe: imported boot file $name (${target.length()} bytes)")
+                    name
+                }
+            }
+        } catch (e: Exception) {
+            IsoLog.w("pxe: import failed -> ${e.message}")
+            null
+        }
     }
 
     fun removeBootFile(name: String): Boolean {
