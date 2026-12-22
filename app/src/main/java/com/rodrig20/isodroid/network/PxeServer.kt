@@ -167,6 +167,34 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         }
     }
 
+    /**
+     * Rebuilds the boot script and the file list of a running server, so a
+     * file that was added or removed shows up in the menu at the next boot of
+     * the computer. The server keeps running.
+     */
+    suspend fun refreshMenu(cfg: PxeConfig): Boolean {
+        val www = prepareWww(cfg) ?: return false
+        val job = File.createTempFile("pxe_refresh_", ".sh", appContext.cacheDir)
+        return try {
+            job.setReadable(false, false)
+            job.setWritable(false, false)
+            job.setReadable(true, true)
+            job.setWritable(true, true)
+            job.writeText(
+                "WWW_SRC=${shellQuote(www.absolutePath)}\n" +
+                "WWW_DIR=${shellQuote("$BASE/www")}\n"
+            )
+            val result = rootManager.runNetbootScript("netboot_pxe_refresh.sh", listOf(job.absolutePath))
+            IsoLog.i("pxe refresh: -> $result")
+            result.startsWith("Success")
+        } catch (e: Exception) {
+            IsoLog.w("pxe refresh failed -> ${e.message}")
+            false
+        } finally {
+            job.delete()
+        }
+    }
+
     /** Legacy entry point: serve a single image with the saved settings. */
     suspend fun start(entry: Entry): String =
         start(loadConfig().copy(imagePath = entry.path, imageName = entry.name))

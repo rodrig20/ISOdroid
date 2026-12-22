@@ -102,16 +102,6 @@ fun PxeScreen(rootManager: RootManager) {
         ActivityResultContracts.RequestPermission()
     ) { /* The foreground service still starts; only the shade entry may be hidden. */ }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch(Dispatchers.IO) {
-                val name = server.addBootFile(uri)
-                files = server.bootFiles()
-                status = if (name != null) "${tr("Imported")}: $name" else tr("Import failed")
-            }
-        }
-    }
-
     fun currentConfig(): PxeConfig = saved.copy(
         iface = selectedIface,
         mode = mode,
@@ -119,6 +109,21 @@ fun PxeScreen(rootManager: RootManager) {
         bootFile = bootFile,
         script = script
     )
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val name = server.addBootFile(uri)
+                files = server.bootFiles()
+                status = if (name != null) "${tr("Imported")}: $name" else tr("Import failed")
+                if (name != null && running) {
+                    // The script of the running server is rebuilt, so the new
+                    // file is in the menu at the next boot of the computer.
+                    server.refreshMenu(currentConfig())
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         // The menu of the older versions was much longer and had the
@@ -381,6 +386,11 @@ fun PxeScreen(rootManager: RootManager) {
                                 server.removeBootFile(f.name)
                                 files = server.bootFiles()
                                 if (bootFile == f.name) bootFile = ""
+                                if (running) {
+                                    scope.launch(Dispatchers.IO) {
+                                        server.refreshMenu(currentConfig())
+                                    }
+                                }
                             },
                             modifier = Modifier.size(28.dp)
                         ) {
