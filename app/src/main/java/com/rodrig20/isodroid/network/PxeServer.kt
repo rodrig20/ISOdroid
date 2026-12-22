@@ -1,8 +1,10 @@
 package com.rodrig20.isodroid.network
 
 import android.content.Context
+import android.net.Uri
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.util.IsoLog
+import com.rodrig20.isodroid.utils.getDisplayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -31,10 +33,67 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         val label: String get() = "$ip/$prefix"
     }
 
+    /** A file that can be handed out over TFTP and HTTP as a boot file. */
+    data class BootFile(val name: String, val size: Long, val builtIn: Boolean) {
+        val sizeLabel: String
+            get() = when {
+                builtIn -> "built-in"
+                size >= 1024 * 1024 -> "%.1f MiB".format(size / 1024.0 / 1024.0)
+                size >= 1024 -> "%.0f KiB".format(size / 1024.0)
+                else -> "$size B"
+            }
+    }
+
     companion object {
         /** Built-in loaders shipped in assets/pxe (no runtime download needed). */
         val LOADERS = listOf("ipxe-x86_64.efi", "ipxe-arm64.efi", "undionly.kpxe")
         private const val BASE = "/data/local/tmp/isodroid-pxe"
+        /** Script names the server generates itself, never accept them as imports. */
+        private val RESERVED = setOf("boot.ipxe", "autoexec.ipxe")
+    }
+
+    /** Private folder holding user-imported boot files, persisted across restarts. */
+    private fun customDir(): File = File(appContext.filesDir, "pxe_boot").apply { mkdirs() }
+
+    /** Built-in loaders first, then every file the user imported. */
+    fun bootFiles(): List<BootFile> = try {
+        val built = LOADERS.map { BootFile(it, 0L, true) }
+        val custom = customDir().listFiles().orEmpty()
+            .filter { it.isFile && !RESERVED.contains(it.name) }
+            .map { BootFile(it.name, it.length(), false) }
+            .sortedBy { it.name.lowercase() }
+        built + custom
+    } catch (e: Exception) {
+        IsoLog.w("pxe: cannot list boot files -> ${e.message}")
+        LOADERS.map { BootFile(it, 0L, true) }
+    }
+
+    /**
+     * Imports a file picked by the user into the private boot folder.
+     * Returns the name it was stored under, or null on failure.
+     */
+    fun addBootFile(uri: Uri): String? = try {
+        val raw = getDisplayName(appContext, uri) ?: uri.lastPathSegment ?: "boot.bin"
+        val name = File(raw).name
+            .replace(Regex("[^A-Za-z0-9._+-]"), "_")
+            .take(80)
+            .ifBlank { "boot.bin" }
+        if (RESERVED.contains(name)) return null
+        val target = File(customDir(), name)
+        appContext.contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+        IsoLog.i("pxe: imported boot file $name (${target.length()} bytes)")
+        name
+    } catch (e: Exception) {
+        IsoLog.w("pxe: import failed -> ${e.message}")
+        null
+    }
+
+    fun removeBootFile(name: String): Boolean {
+        if (RESERVED.contains(name)) return false
+        val f = File(customDir(), File(name).name)
+        return f.isFile && f.delete()
     }
 
     fun loadConfig(): PxeConfig = PxeConfig.load(appContext)
@@ -137,7 +196,22 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                 IsoLog.w("pxe: built-in loader missing: $name -> ${e.message}")
             }
         }
+        // User-imported files come last so they can replace a built-in loader.
+        customDir().listFiles().orEmpty()
+            .filter { it.isFile && !RESERVED.contains(it.name) }
+            .forEach { f ->
+                try {
+                    f.copyTo(File(www, f.name), overwrite = true)
+                } catch (e: Exception) {
+                    IsoLog.w("pxe: cannot stage ${f.name} -> ${e.message}")
+                }
+            }
+        // The script may point at the phone's own HTTP server; resolve the
+        // placeholder with the address the daemon is actually bound to.
+        val ip = address(cfg.iface)?.ip ?: "127.0.0.1"
+        val baseUrl = "http://$ip:${cfg.httpPort}"
         val script = cfg.script.ifBlank { PxeConfig.DEFAULT_SCRIPT }
+            .replace(PxeConfig.SERVER_PLACEHOLDER, baseUrl)
         File(www, "autoexec.ipxe").writeText(script)
         File(www, "boot.ipxe").writeText(script)
         return www

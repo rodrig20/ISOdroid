@@ -1,5 +1,7 @@
 package com.rodrig20.isodroid
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,17 +15,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,15 +51,10 @@ import androidx.compose.ui.unit.dp
 import com.rodrig20.isodroid.manager.RootManager
 import com.rodrig20.isodroid.network.PxeConfig
 import com.rodrig20.isodroid.network.PxeServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-private val BOOT_FILES = listOf(
-    "ipxe-x86_64.efi" to "1.1 MiB",
-    "ipxe-arm64.efi" to "1.1 MiB",
-    "undionly.kpxe" to "79 KiB"
-)
 
 /**
  * PXE server page, laid out to fit one screen without vertical scrolling.
@@ -71,7 +77,21 @@ fun PxeScreen(rootManager: RootManager) {
     var status by remember { mutableStateOf("") }
     var ifaceMenu by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var files by remember { mutableStateOf(server.bootFiles()) }
+    var scriptDialog by remember { mutableStateOf(false) }
+    var scriptDraft by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val name = server.addBootFile(uri)
+                files = server.bootFiles()
+                status = if (name != null) "${tr("Imported")}: $name" else tr("Import failed")
+                if (name != null) bootFile = name
+            }
+        }
+    }
 
     fun currentConfig(): PxeConfig = saved.copy(
         iface = selectedIface,
@@ -93,6 +113,29 @@ fun PxeScreen(rootManager: RootManager) {
             running = r
             status = tail
         }
+    }
+
+    if (scriptDialog) {
+        AlertDialog(
+            onDismissRequest = { scriptDialog = false },
+            title = { Text(tr("iPXE boot script")) },
+            text = {
+                OutlinedTextField(
+                    value = scriptDraft,
+                    onValueChange = { scriptDraft = it },
+                    modifier = Modifier.fillMaxWidth().height(400.dp),
+                    textStyle = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { script = scriptDraft; scriptDialog = false }) {
+                    Text(tr("Done"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { scriptDialog = false }) { Text(tr("Cancel")) }
+            }
+        )
     }
 
     Column(
@@ -178,7 +221,7 @@ fun PxeScreen(rootManager: RootManager) {
                 value = bootFile,
                 onValueChange = { bootFile = it },
                 label = { Text(tr("TFTP boot file"), style = MaterialTheme.typography.labelSmall) },
-                placeholder = { Text("autoexec.ipxe", style = MaterialTheme.typography.labelSmall) },
+                placeholder = { Text("auto / ipxe-x86_64.efi", style = MaterialTheme.typography.labelSmall) },
                 modifier = Modifier.weight(1.4f),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall
@@ -190,7 +233,15 @@ fun PxeScreen(rootManager: RootManager) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Text(tr("iPXE boot script"), style = MaterialTheme.typography.labelMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("iPXE boot script"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { script = PxeConfig.DEFAULT_SCRIPT }) {
+                Text(tr("Restore default script"), style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = { scriptDraft = script; scriptDialog = true }) {
+                Text(tr("Edit script"), style = MaterialTheme.typography.labelSmall)
+            }
+        }
         OutlinedTextField(
             value = script,
             onValueChange = { script = it },
@@ -199,21 +250,58 @@ fun PxeScreen(rootManager: RootManager) {
             minLines = 3
         )
 
-        Text(tr("Boot files"), style = MaterialTheme.typography.labelMedium)
-        BOOT_FILES.forEach { (name, size) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { bootFile = name }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Text(
-                    "${tr("Built-in")} · $size",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Boot files"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(2.dp))
+                Text(tr("Add boot file"), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            files.forEach { f ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { bootFile = f.name }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        f.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (f.name == bootFile) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
+                    )
+                    Text(
+                        "${tr(if (f.builtIn) "Built-in" else "Custom")} · ${f.sizeLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!f.builtIn) {
+                        IconButton(
+                            onClick = {
+                                server.removeBootFile(f.name)
+                                files = server.bootFiles()
+                                if (bootFile == f.name) bootFile = ""
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = tr("Remove"),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
         Text(

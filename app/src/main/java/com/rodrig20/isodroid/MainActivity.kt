@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Settings
@@ -61,8 +65,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -417,16 +419,8 @@ fun HomeScreen(
 
     // Two swipeable home pages: the item list and the PXE server page.
     val pagerState = rememberPagerState(pageCount = { 2 })
-    var sortMode by remember { mutableStateOf(0) }
-    var sortMenu by remember { mutableStateOf(false) }
-    val sortedList = remember(itemList, sortMode) {
-        when (sortMode) {
-            1 -> itemList.sortedBy { it.name.lowercase() }
-            2 -> itemList.sortedBy { it.mode }
-            3 -> itemList.sortedByDescending { it.isActive }
-            else -> itemList
-        }
-    }
+    // The list order is user-defined and persisted in the DataStore itself.
+    var orderDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -434,20 +428,8 @@ fun HomeScreen(
                 title = { Text("ISOdroid") },
                 actions = {
                     if (pagerState.currentPage == 0) {
-                        Box {
-                            IconButton(onClick = { sortMenu = true }) {
-                                Icon(Icons.Default.Sort, contentDescription = tr("Sort"))
-                            }
-                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                                listOf(
-                                    tr("Default order"), tr("By name"), tr("By type"), tr("By status")
-                                ).forEachIndexed { index, label ->
-                                    DropdownMenuItem(
-                                        text = { Text(label) },
-                                        onClick = { sortMode = index; sortMenu = false }
-                                    )
-                                }
-                            }
+                        IconButton(onClick = { orderDialog = true }) {
+                            Icon(Icons.Default.Sort, contentDescription = tr("Custom order"))
                         }
                     }
                     IconButton(onClick = onNavigateToSettings) {
@@ -466,7 +448,10 @@ fun HomeScreen(
         }
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
-            TabRow(selectedTabIndex = pagerState.currentPage) {
+            TabRow(
+                selectedTabIndex = pagerState.currentPage,
+                modifier = Modifier.height(40.dp)
+            ) {
                 Tab(
                     selected = pagerState.currentPage == 0,
                     onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
@@ -487,8 +472,8 @@ fun HomeScreen(
                 val smbColor =
                     if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -532,7 +517,7 @@ fun HomeScreen(
                     }
                 }
             }
-            item { SectionHeader(tr("Disk images")) }
+            item { SectionHeader(tr("Disk images"), topPadding = 6.dp) }
             if (itemList.isEmpty()) {
                 item {
                     PreferenceRow(
@@ -543,7 +528,7 @@ fun HomeScreen(
                 }
             }
             // Display all disk items in the list
-            items(items = sortedList, key = { it.id }) { item ->
+            items(items = itemList, key = { it.id }) { item ->
                 // Handle mounting/ejecting of the disk item
                 val onToggle = { newItemState: Boolean ->
                     coroutineScope.launch {
@@ -760,6 +745,59 @@ fun HomeScreen(
                     PxeScreen(rootManager)
                 }
             }
+        }
+
+        // User-defined list order: move items up/down; the order is stored in
+        // the DataStore file itself, so it survives restarts and reinstalls.
+        if (orderDialog) {
+            AlertDialog(
+                onDismissRequest = { orderDialog = false },
+                title = { Text(tr("Custom order")) },
+                text = {
+                    if (itemList.isEmpty()) {
+                        Text(tr("No images yet"), style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                            itemsIndexed(itemList) { index, item ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.name.ifBlank { item.mode },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                diskItemRepository.moveDiskItem(index, index - 1)
+                                            }
+                                        },
+                                        enabled = index > 0
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = tr("Move up"))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                diskItemRepository.moveDiskItem(index, index + 1)
+                                            }
+                                        },
+                                        enabled = index < itemList.lastIndex
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = tr("Move down"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { orderDialog = false }) { Text(tr("Done")) }
+                }
+            )
         }
 
         // Remove confirmation: list only, list + file, or cancel.

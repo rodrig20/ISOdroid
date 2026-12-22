@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rodrig20.isodroid.data.SettingsRepository
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -520,13 +521,13 @@ fun SettingsScreen(
  * Small caps section header, as in system Settings.
  */
 @Composable
-fun SectionHeader(text: String) {
+fun SectionHeader(text: String, topPadding: Dp = 16.dp) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 4.dp)
     )
 }
 

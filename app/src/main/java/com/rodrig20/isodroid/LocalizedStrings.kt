@@ -168,11 +168,11 @@ private val ZH = mapOf(
     "Full DHCP" to "完整 DHCP",
     "HTTP port" to "HTTP 端口",
     "TFTP boot file" to "TFTP 启动文件",
-    "Leave blank to pick by client architecture" to "留空按客户端架构自动选择",
+    "Leave blank to pick by client architecture" to "可填内置/自定义文件名或 http:// 脚本地址；留空按客户端架构自动选择",
     "iPXE boot script" to "iPXE 启动脚本",
     "Boot files" to "启动文件",
     "Built-in" to "内置",
-    "Tap a file to set it as the TFTP boot file" to "点按文件设为 TFTP 启动文件",
+    "Tap a file to set it as the TFTP boot file" to "点按设为启动文件；自定义文件由 TFTP 与 HTTP 同时提供",
     "Save config" to "保存配置",
     "Start PXE" to "启动 PXE",
     "Stop PXE" to "停止 PXE",
@@ -186,7 +186,16 @@ private val ZH = mapOf(
     "Items" to "项目",
     "PXE" to "PXE",
     "Config saved" to "配置已保存",
-    "No network interface found" to "未找到可用网络接口"
+    "No network interface found" to "未找到可用网络接口",
+    "Custom order" to "自定义排序",
+    "Move up" to "上移",
+    "Move down" to "下移",
+    "Add boot file" to "添加启动文件",
+    "Restore default script" to "恢复默认脚本",
+    "Edit script" to "全屏编辑",
+    "Imported" to "已导入",
+    "Import failed" to "导入失败",
+    "Custom" to "自定义"
 )
 
 /** Translate a UI label when the device language is Chinese. */
