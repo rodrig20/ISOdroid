@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 /// pieces, so a small buffer makes the transfer crawl.
 const SOCKET_BUFFER: i32 = 512 * 1024;
 
+/// Level of the socket options that belong to TCP.
+const SOL_TCP: libc::c_int = 1;
+/// The option that asks the kernel for the state of the connection.
+const TCP_INFO: libc::c_int = 11;
+
 /// Serves the boot script and the image over HTTP. Range requests are
 /// supported, iPXE downloads a multi gigabyte image in parts.
 pub fn serve(job: Job) {
@@ -52,12 +57,29 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut requests: u64 = 0;
     let mut served: u64 = 0;
+    // Where the time of a transfer goes. The phone needs a moment to
+    // answer a request, the rest is the time the client needed to come
+    // up with the next one. The second part belongs to the BIOS of the
+    // booting computer, it is the only part we cannot change.
+    let mut service = Duration::ZERO;
+    let mut idle = Duration::ZERO;
+    let mut last_flush: Option<Instant> = None;
     let started = Instant::now();
+    // One buffer for the whole connection. It was allocated again for
+    // every request, that is 64 kilobytes of fresh memory per block of
+    // the image.
+    let mut chunk = vec![0u8; 64 * 1024];
     loop {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
         let mut request_line = String::new();
         if reader.read_line(&mut request_line)? == 0 {
             return Ok(());
+        }
+        // The request has arrived: the time since the last answer is the
+        // time the client needed to think about the next block.
+        let arrival = Instant::now();
+        if let Some(previous) = last_flush {
+            idle += arrival - previous;
         }
         if request_line.trim().is_empty() {
             continue;
@@ -92,6 +114,8 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
             }
         }
         let keep_alive = !close;
+        // From here on the phone works for the client.
+        let service_start = Instant::now();
         if method != "GET" && method != "HEAD" {
             status(&mut writer, 405, "Method Not Allowed", keep_alive)?;
             if !keep_alive {
@@ -141,8 +165,24 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
             // pieces: that is a latency problem, not a bandwidth problem.
             let per_request = (served as f64 / requests as f64) / 1024.0;
             let rate = requests as f64 / seconds.max(0.001);
+            // The split of the time: the work of the phone and the wait
+            // for the client. A large wait means the BIOS of the booting
+            // computer is the slow part.
+            let service_ms = (service.as_secs_f64() * 1000.0) / requests as f64;
+            let idle_ms = (idle.as_secs_f64() * 1000.0) / requests as f64;
+            // The round trip time the kernel of the phone measured and
+            // the congestion window it may fill. A window that stays
+            // small means the client takes the image in small bites, a
+            // large round trip means the network is the slow part.
+            let (round_trip, window) = match tcp_stats(&stream) {
+                Some((round_trip, window, segment)) => (
+                    format!("{:.2} ms", round_trip as f64 / 1000.0),
+                    format!("{} KiB", (window as u64 * segment as u64) / 1024),
+                ),
+                None => ("?".to_string(), "?".to_string()),
+            };
             eprintln!(
-                "http: {method} {path} -> 200 ({size} bytes, request {requests}, {:.2} MB/s, {:.1} KiB/req, {:.0} req/s)",
+                "http: {method} {path} -> 200 ({size} bytes, request {requests}, {:.2} MB/s, {:.1} KiB/req, {:.0} req/s, svc {service_ms:.2} ms, idle {idle_ms:.2} ms, rtt {round_trip}, cwnd {window})",
                 speed,
                 per_request,
                 rate
@@ -190,7 +230,6 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
         }
         file.seek(SeekFrom::Start(start))?;
         let mut remaining = length;
-        let mut chunk = vec![0u8; 64 * 1024];
         while remaining > 0 {
             let want = std::cmp::min(chunk.len() as u64, remaining) as usize;
             let read = file.read(&mut chunk[..want])?;
@@ -202,10 +241,59 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
             remaining -= read as u64;
         }
         writer.flush()?;
+        let flush = Instant::now();
+        service += flush - service_start;
+        last_flush = Some(flush);
         if !keep_alive {
             return Ok(());
         }
     }
+}
+
+/// Reads what the kernel knows about the connection.
+///
+/// Two numbers matter here. The round trip time is measured by the
+/// kernel of the phone, so it says how long a packet really needs to
+/// reach the client and come back. The congestion window says how much
+/// the phone is allowed to have in flight, counted in segments.
+///
+/// The fields of the structure have had the same place in the header
+/// of the kernel for many years, the first ones are bytes and the rest
+/// are words of four bytes. The values are checked before they are
+/// used, a kernel with a different layout would only produce nonsense.
+fn tcp_stats(stream: &TcpStream) -> Option<(u32, u32, u32)> {
+    let mut buffer = [0u8; 256];
+    let mut length = buffer.len() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            SOL_TCP,
+            TCP_INFO,
+            buffer.as_mut_ptr() as *mut libc::c_void,
+            &mut length,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    let word = |offset: usize| -> u32 {
+        u32::from_ne_bytes([
+            buffer[offset],
+            buffer[offset + 1],
+            buffer[offset + 2],
+            buffer[offset + 3],
+        ])
+    };
+    // The size of a segment and the round trip time. A segment of a
+    // few hundred bytes up to a few kilobytes is normal, a round trip
+    // below a millisecond is not worth reporting.
+    let segment = word(16);
+    let round_trip = word(68);
+    if segment < 200 || segment > 9000 || round_trip > 2_000_000 {
+        return None;
+    }
+    // The congestion window of the sender, counted in segments.
+    Some((round_trip, word(80), segment))
 }
 
 /// Gives the socket bigger buffers, the client sends its request in pieces.
