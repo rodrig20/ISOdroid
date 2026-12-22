@@ -62,13 +62,20 @@ fn handle(mut stream: TcpStream, job: &Job) -> io::Result<()> {
     let path = target.split('?').next().unwrap_or("/");
     let file = match resolve(&job.www_dir, path) {
         Some(file) => file,
-        None => return status(&mut stream, 404, "Not Found", &[]),
+        None => {
+            eprintln!("http: {method} {path} -> 404 (bad path)");
+            return status(&mut stream, 404, "Not Found", &[]);
+        }
     };
     let mut file = match File::open(&file) {
         Ok(file) => file,
-        Err(_) => return status(&mut stream, 404, "Not Found", &[]),
+        Err(_) => {
+            eprintln!("http: {method} {path} -> 404 (missing)");
+            return status(&mut stream, 404, "Not Found", &[]);
+        }
     };
     let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    eprintln!("http: {method} {path} -> 200 ({size} bytes)");
 
     let (start, end) = match range {
         Some((start, end)) => {

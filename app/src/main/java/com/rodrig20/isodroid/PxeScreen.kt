@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * PXE server page, laid out to fit one screen without vertical scrolling.
@@ -80,6 +81,8 @@ fun PxeScreen(rootManager: RootManager) {
     var files by remember { mutableStateOf(server.bootFiles()) }
     var scriptDialog by remember { mutableStateOf(false) }
     var scriptDraft by remember { mutableStateOf("") }
+    var logDialog by remember { mutableStateOf(false) }
+    var logText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -113,6 +116,31 @@ fun PxeScreen(rootManager: RootManager) {
             running = r
             status = tail
         }
+    }
+
+    if (logDialog) {
+        AlertDialog(
+            onDismissRequest = { logDialog = false },
+            title = { Text(tr("Server log")) },
+            text = {
+                Text(
+                    text = logText,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(400.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { logDialog = false }) { Text(tr("Done")) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    scope.launch(Dispatchers.IO) { logText = server.logFull() }
+                }) { Text(tr("Refresh")) }
+            }
+        )
     }
 
     if (scriptDialog) {
@@ -161,12 +189,21 @@ fun PxeScreen(rootManager: RootManager) {
             if (status.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = status.take(52),
+                    text = status.take(160),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
                 )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
+            TextButton(onClick = {
+                scope.launch {
+                    logText = withContext(Dispatchers.IO) { server.logFull() }
+                    logDialog = true
+                }
+            }) { Text(tr("View log"), style = MaterialTheme.typography.labelSmall) }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {

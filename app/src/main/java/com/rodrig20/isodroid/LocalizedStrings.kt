@@ -195,7 +195,10 @@ private val ZH = mapOf(
     "Edit script" to "全屏编辑",
     "Imported" to "已导入",
     "Import failed" to "导入失败",
-    "Custom" to "自定义"
+    "Custom" to "自定义",
+    "View log" to "查看日志",
+    "Server log" to "服务日志",
+    "Refresh" to "刷新"
 )
 
 /** Translate a UI label when the device language is Chinese. */

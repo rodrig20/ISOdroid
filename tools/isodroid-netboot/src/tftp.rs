@@ -42,9 +42,11 @@ pub fn serve(job: Job) {
             Some(name) => name,
             None => continue,
         };
+        eprintln!("tftp: RRQ {name} from {peer}");
         let path = match resolve(&job.www_dir, &name) {
             Some(path) => path,
             None => {
+                eprintln!("tftp: rejected path {name}");
                 let _ = send_error(&socket, peer, 1);
                 continue;
             }
@@ -52,6 +54,7 @@ pub fn serve(job: Job) {
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(_) => {
+                eprintln!("tftp: file not found {name}");
                 let _ = send_error(&socket, peer, 1);
                 continue;
             }
@@ -60,6 +63,8 @@ pub fn serve(job: Job) {
             Ok(socket) => socket,
             Err(_) => continue,
         };
+        let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        eprintln!("tftp: sending {name} ({size} bytes)");
         send_file(transfer, file, peer);
     }
 }

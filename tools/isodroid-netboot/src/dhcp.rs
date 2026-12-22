@@ -80,23 +80,48 @@ fn build_reply(
     }
     let ciaddr = &request[12..16];
     let configured = ciaddr != [0, 0, 0, 0];
-    // A renewal belongs to the router that owns the lease.
     let full = job.dhcp_mode == "full";
+
+    // Log every packet that reaches us. This is the single most useful line
+    // for diagnosing "the PC does nothing": if it never appears, the phone and
+    // the PC are not in the same L2 broadcast domain (VLAN / AP isolation /
+    // DHCP snooping on a corporate switch).
+    let class = options
+        .get(&60)
+        .map(|v| String::from_utf8_lossy(v).to_string())
+        .unwrap_or_default();
+    let arch = options
+        .get(&93)
+        .filter(|v| v.len() >= 2)
+        .map(|v| u16::from_be_bytes([v[0], v[1]]));
+    eprintln!(
+        "dhcp: recv {} mac={} arch={:?} class={}{}",
+        message_name(message),
+        hex_mac(&request[28..34]),
+        arch,
+        class,
+        if directed { " [4011]" } else { "" }
+    );
+
+    // A renewal belongs to the router that owns the lease.
     if configured && message != INFORM && !full {
+        eprintln!("dhcp: ignored renewal (ciaddr={})", dotted(ciaddr));
         return None;
     }
-    // Only PXE clients get boot options, everyone else uses the router.
-    let is_pxe = options
-        .get(&60)
-        .map(|value| String::from_utf8_lossy(value).to_uppercase().contains("PXECLIENT"))
-        .unwrap_or(false)
-        || options.contains_key(&93);
-    if !is_pxe && !full {
+    // Only PXE / HTTP-boot clients get boot options, everyone else uses the router.
+    let upper = class.to_uppercase();
+    let is_pxe = upper.contains("PXECLIENT") || options.contains_key(&93);
+    // UEFI HTTP Boot (the "UEFI: HTTP IPv4" firmware entry) uses an
+    // "HTTPClient:Arch:..." vendor class and expects an http:// URI, not TFTP.
+    let is_http = upper.contains("HTTPCLIENT");
+    if !is_pxe && !is_http && !full {
+        eprintln!("dhcp: ignored non-PXE client");
         return None;
     }
     // Never answer the phone's own DHCP client.
     if let Some(mac) = job.mac {
         if request[28..34] == mac {
+            eprintln!("dhcp: ignored own request");
             return None;
         }
     }
@@ -105,6 +130,7 @@ fn build_reply(
     if message == REQUEST && !boot_query && !full {
         // The real server confirms the lease; the boot options sent with the
         // offer are what the client boots from.
+        eprintln!("dhcp: ignored plain REQUEST (router owns the lease)");
         return None;
     }
     let server = parse_ipv4(&job.ip)?;
@@ -123,8 +149,14 @@ fn build_reply(
     } else {
         None
     };
-    let boot_file = boot_file(&options, job);
+    let boot_file = boot_file(&options, job, is_http);
     let reply_type = if message == DISCOVER { OFFER } else { ACK };
+    eprintln!(
+        "dhcp: -> {} mode={} boot={}",
+        reply_name(reply_type),
+        if full { "full" } else { "proxy" },
+        boot_file
+    );
 
     let mut reply = vec![0u8; 240];
     reply[0] = 2; // BOOTREPLY
@@ -159,9 +191,12 @@ fn build_reply(
     if let Some(client_id) = options.get(&61) {
         push_option(&mut payload, 61, client_id);
     }
-    push_option(&mut payload, 66, &server); // tftp server name
-    push_option(&mut payload, 67, name); // boot file name
-    push_option(&mut payload, 60, b"PXEClient");
+    if !is_http {
+        push_option(&mut payload, 66, &server); // tftp server name
+    }
+    push_option(&mut payload, 67, name); // boot file name / HTTP-boot URI
+    let vendor_class: &[u8] = if is_http { b"HTTPClient" } else { b"PXEClient" };
+    push_option(&mut payload, 60, vendor_class);
     for code in [93u8, 94, 97] {
         if let Some(value) = options.get(&code) {
             push_option(&mut payload, code, value);
@@ -180,10 +215,16 @@ fn build_reply(
 }
 
 /// Picks the boot file. A client that already runs iPXE takes the script URL
-/// directly, everyone else gets the iPXE loader for its architecture.
-fn boot_file(options: &HashMap<u8, Vec<u8>>, job: &Job) -> String {
+/// directly, a UEFI HTTP Boot client needs a full http:// URI, everyone else
+/// gets the iPXE loader for its architecture over TFTP.
+fn boot_file(options: &HashMap<u8, Vec<u8>>, job: &Job, http_boot: bool) -> String {
+    let base = format!("http://{}:{}", job.ip, job.http_port);
     if !job.boot_file.is_empty() {
-        return job.boot_file.clone();
+        let f = job.boot_file.clone();
+        if http_boot && !f.starts_with("http://") && !f.starts_with("https://") {
+            return format!("{}/{}", base, f.trim_start_matches('/'));
+        }
+        return f;
     }
     let ipxe_hint = options.contains_key(&175)
         || options
@@ -191,7 +232,21 @@ fn boot_file(options: &HashMap<u8, Vec<u8>>, job: &Job) -> String {
             .map(|value| String::from_utf8_lossy(value).to_lowercase().contains("ipxe"))
             .unwrap_or(false);
     if ipxe_hint {
-        return format!("http://{}:{}/boot.ipxe", job.ip, job.http_port);
+        return format!("{base}/boot.ipxe");
+    }
+    if http_boot {
+        // HTTPClient vendor class carries its own 5-digit arch code:
+        // 00016 = x86-64, 00019 = aarch64. Parse it out of option 60.
+        let http_arch = options
+            .get(&60)
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(|v| {
+                v.split(':')
+                    .find(|p| p.len() == 5 && p.chars().all(|c| c.is_ascii_digit()))
+            })
+            .unwrap_or("00016");
+        let efi = if http_arch == "00019" { "ipxe-arm64.efi" } else { "ipxe-x86_64.efi" };
+        return format!("{base}/{efi}");
     }
     let arch = options
         .get(&93)
@@ -225,6 +280,30 @@ fn target(request: &[u8]) -> SocketAddrV4 {
         return SocketAddrV4::new(Ipv4Addr::new(ciaddr[0], ciaddr[1], ciaddr[2], ciaddr[3]), 68);
     }
     SocketAddrV4::new(Ipv4Addr::BROADCAST, 68)
+}
+
+fn message_name(code: u8) -> &'static str {
+    match code {
+        DISCOVER => "DISCOVER",
+        REQUEST => "REQUEST",
+        INFORM => "INFORM",
+        _ => "OTHER",
+    }
+}
+
+fn reply_name(code: u8) -> &'static str {
+    if code == OFFER { "OFFER" } else { "ACK" }
+}
+
+fn hex_mac(raw: &[u8]) -> String {
+    raw.iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn dotted(raw: &[u8]) -> String {
+    raw.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(".")
 }
 
 fn parse_options(raw: &[u8]) -> HashMap<u8, Vec<u8>> {

@@ -184,6 +184,13 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         listOf("tail -n 3 $BASE/netboot.log 2>/dev/null | tr '\\n' '|' | cut -c1-180")
     ).trim()
 
+    /** Full daemon log, for the log dialog (DHCP / TFTP / HTTP activity). */
+    suspend fun logFull(): String = withContext(Dispatchers.IO) {
+        rootManager.runAsRootForChecking(
+            listOf("tail -n 60 $BASE/netboot.log 2>/dev/null")
+        ).trim().ifBlank { "(no log yet)" }
+    }
+
     fun bootUrl(cfg: PxeConfig = loadConfig()): String {
         val ip = address(cfg.iface)?.ip ?: return ""
         return "http://$ip:${cfg.httpPort}/boot.ipxe"
