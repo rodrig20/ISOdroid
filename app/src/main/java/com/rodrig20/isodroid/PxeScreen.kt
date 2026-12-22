@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -175,26 +180,42 @@ fun PxeScreen(rootManager: RootManager) {
     }
 
     if (scriptDialog) {
-        AlertDialog(
+        // Full screen: the script is long and the inline box was too small
+        // to work with.
+        Dialog(
             onDismissRequest = { scriptDialog = false },
-            title = { Text(tr("iPXE boot script")) },
-            text = {
-                OutlinedTextField(
-                    value = scriptDraft,
-                    onValueChange = { scriptDraft = it },
-                    modifier = Modifier.fillMaxWidth().height(400.dp),
-                    textStyle = MaterialTheme.typography.bodySmall
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { script = scriptDraft; scriptDialog = false }) {
-                    Text(tr("Done"))
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            tr("iPXE boot script"),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { script = scriptDraft; scriptDialog = false }) {
+                            Text(tr("Done"))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = scriptDraft,
+                        onValueChange = { scriptDraft = it },
+                        modifier = Modifier.fillMaxSize(),
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { scriptDialog = false }) { Text(tr("Cancel")) }
             }
-        )
+        }
     }
 
     Column(
@@ -328,13 +349,6 @@ fun PxeScreen(rootManager: RootManager) {
                 Text(tr("Edit script"), style = MaterialTheme.typography.labelSmall)
             }
         }
-        OutlinedTextField(
-            value = script,
-            onValueChange = { script = it },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            textStyle = MaterialTheme.typography.bodySmall,
-            minLines = 3
-        )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Boot files"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))

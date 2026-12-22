@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -424,19 +425,38 @@ fun HomeScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("ISOdroid") },
-                actions = {
-                    if (pagerState.currentPage == 0) {
-                        IconButton(onClick = { orderDialog = true }) {
-                            Icon(Icons.Default.Sort, contentDescription = tr("Custom order"))
-                        }
-                    }
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = tr("Settings"))
+            // A compact header: the title and the actions share one row,
+            // so the pages below get more room for the actual settings.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(44.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "ISOdroid",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (pagerState.currentPage == 0) {
+                    IconButton(onClick = { orderDialog = true }) {
+                        Icon(
+                            Icons.Default.Sort,
+                            contentDescription = tr("Custom order"),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
-            )
+                IconButton(onClick = onNavigateToSettings) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = tr("Settings"),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
@@ -450,17 +470,17 @@ fun HomeScreen(
         Column(modifier = Modifier.padding(paddingValues)) {
             TabRow(
                 selectedTabIndex = pagerState.currentPage,
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.height(38.dp)
             ) {
                 Tab(
                     selected = pagerState.currentPage == 0,
                     onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
-                    text = { Text("USB") }
+                    text = { Text("USB", style = MaterialTheme.typography.labelLarge) }
                 )
                 Tab(
                     selected = pagerState.currentPage == 1,
                     onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
-                    text = { Text("PXE") }
+                    text = { Text("PXE", style = MaterialTheme.typography.labelLarge) }
                 )
             }
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->

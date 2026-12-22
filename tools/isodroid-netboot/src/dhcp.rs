@@ -41,6 +41,10 @@ struct Relay {
     fallback: bool,
     /// Set once the DHCP server answered and the reply was relayed.
     answered: bool,
+    /// The fixed header of the request (hardware type and length, hops,
+    /// transaction id, seconds, flags and client address), copied into the
+    /// ProxyDHCP offer the way a real server would.
+    header: [u8; 16],
 }
 
 /// Serves the PXE boot options.
@@ -206,7 +210,16 @@ fn handle_client_request(
         }
         return;
     }
-    // Proxy mode: forward the request to the router and relay its answer.
+    // Proxy mode: two answers at once.
+    //
+    // The ProxyDHCP offer carries the boot parameters without an address.
+    // Old PXE option ROMs (the Intel UNDI for example) merge them into the
+    // lease the router made, so they learn that the phone is the boot
+    // server. Without that offer they keep the lease of the router, do not
+    // know where the boot file lives and never ask for it at all.
+    //
+    // The relayed answer of the router is for clients that do not support
+    // ProxyDHCP: they get a normal lease that carries the boot options.
     let mut relay = Relay {
         xid,
         mac,
@@ -222,7 +235,17 @@ fn handle_client_request(
         created: Instant::now(),
         fallback: false,
         answered: false,
+        header: {
+            let mut header = [0u8; 16];
+            header.copy_from_slice(&packet[1..17]);
+            header
+        },
     };
+    if message == DISCOVER {
+        let offer = build_proxy_offer(&relay, job);
+        eprintln!("dhcp: proxy offer for the client (boot={})", relay.boot_file);
+        let _ = socket.send_to(&offer, SocketAddrV4::new(Ipv4Addr::BROADCAST, 68));
+    }
     forward_request(packet, job, &mut relay, upstream);
     pending.insert(xid, relay);
 }
@@ -357,8 +380,11 @@ fn build_proxy_offer(relay: &Relay, job: &Job) -> Vec<u8> {
     let phone = parse_ipv4(&job.ip).unwrap_or([0, 0, 0, 0]);
     let mut reply = vec![0u8; 240];
     reply[0] = 2; // BOOTREPLY
+    // The header of the request: hardware type and length, transaction id,
+    // the broadcast flag and the address the client already has.
+    reply[1..17].copy_from_slice(&relay.header);
     reply[4..8].copy_from_slice(&relay.xid.to_be_bytes());
-    reply[20..24].copy_from_slice(&phone); // siaddr
+    reply[20..24].copy_from_slice(&phone); // siaddr: the phone is the boot server
     reply[28..34].copy_from_slice(&relay.mac);
     reply[236..240].copy_from_slice(&COOKIE);
     let name = relay.boot_file.as_bytes();
