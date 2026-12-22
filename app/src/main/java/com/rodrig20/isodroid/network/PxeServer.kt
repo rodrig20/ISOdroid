@@ -44,12 +44,6 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                 else -> "$size B"
             }
 
-        /**
-         * A legacy option ROM (the Intel UNDI for example) has only a few
-         * hundred kilobytes of memory for the boot file. Everything above
-         * that has to be loaded by the iPXE script over HTTP.
-         */
-        val tooBigForRom: Boolean get() = !builtIn && size > 1024 * 1024
     }
 
     companion object {
@@ -300,14 +294,27 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
      * the memory of the option ROM.
      */
     private fun buildScript(cfg: PxeConfig, baseUrl: String): String {
-        val raw = cfg.script.ifBlank { PxeConfig.DEFAULT_SCRIPT }
+        var raw = cfg.script.ifBlank { PxeConfig.DEFAULT_SCRIPT }
             .replace(PxeConfig.SERVER_PLACEHOLDER, baseUrl)
         val entries = httpEntries(cfg)
+        val chinese = raw.contains(PxeConfig.MENU_LANG_ZH)
+        // The first file of the phone is the entry that is selected when the
+        // menu opens. Without any file the menu starts on the local disk.
+        raw = raw.replace(
+            PxeConfig.DEFAULT_ITEM_PLACEHOLDER,
+            if (entries.isEmpty()) "exit" else "file0"
+        )
         if (entries.isEmpty()) {
             return raw
                 .replace(PxeConfig.AUTO_FILES_MARKER, "")
                 .replace(PxeConfig.AUTO_HANDLERS_MARKER, "")
         }
+        // The heading of the section with the files of the phone and the
+        // messages of the boot, in the language of the menu.
+        val heading = if (chinese) "item --gap -- 手机上的文件" else "item --gap -- Files on the phone"
+        val booting = if (chinese) "正在从手机启动 " else "Booting "
+        val failed = if (chinese) "启动 " else "Booting "
+        val failedTail = if (chinese) " 失败。" else " failed."
         val items = StringBuilder()
         val handlers = StringBuilder()
         entries.forEachIndexed { index, entry ->
@@ -315,7 +322,8 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
             items.append("item ").append(value).append("        ").append(entry.name)
                 .append(" (").append(entry.sizeLabel).append(")").append("\n")
             handlers.append(":").append(value).append("\n")
-            handlers.append("echo Booting ").append(entry.name).append(" from the phone...").append("\n")
+            handlers.append("echo ").append(booting).append(entry.name)
+                .append(if (chinese) "..." else " from the phone...").append("\n")
             // An ISO carries its own boot entry, a raw image is booted as a
             // hard disk.
             val sanboot = if (entry.name.endsWith(".iso", ignoreCase = true)) {
@@ -327,13 +335,13 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
                 .append(" || chain \${base-url}/").append(entry.name)
                 .append(" || goto ").append(value).append("_failed").append("\n")
             handlers.append(":").append(value).append("_failed").append("\n")
-            handlers.append("echo Booting ").append(entry.name).append(" failed.").append("\n")
+            handlers.append("echo ").append(failed).append(entry.name).append(failedTail).append("\n")
             handlers.append("sleep 5").append("\n")
             handlers.append("shell").append("\n")
         }
         if (raw.contains(PxeConfig.AUTO_FILES_MARKER)) {
             return raw
-                .replace(PxeConfig.AUTO_FILES_MARKER, items.toString().trimEnd())
+                .replace(PxeConfig.AUTO_FILES_MARKER, (heading + "\n" + items.toString()).trimEnd())
                 .replace(PxeConfig.AUTO_HANDLERS_MARKER, handlers.toString().trimEnd())
         }
         // A script that was written before the markers existed: the entries
@@ -343,7 +351,7 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         val newLines = if (choose >= 0) {
             lines.subList(0, choose) + items.toString().trimEnd().lines() + lines.subList(choose, lines.size)
         } else {
-            listOf("menu Files on the phone") + items.toString().trimEnd().lines() +
+            listOf(heading) + items.toString().trimEnd().lines() +
                 listOf("choose --default file0 selected || goto isodroid_continue", ":isodroid_continue") +
                 lines
         }

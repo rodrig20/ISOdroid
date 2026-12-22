@@ -7,7 +7,6 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,7 +51,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -87,6 +84,8 @@ fun PxeScreen(rootManager: RootManager) {
     var httpPort by remember { mutableStateOf(saved.httpPort.toString()) }
     var bootFile by remember { mutableStateOf(saved.bootFile) }
     var script by remember { mutableStateOf(saved.script) }
+    // The menu of the script is English or Chinese, the app shows the chip.
+    val menuChinese = script.contains(PxeConfig.MENU_LANG_ZH)
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var ifaceMenu by remember { mutableStateOf(false) }
@@ -109,7 +108,6 @@ fun PxeScreen(rootManager: RootManager) {
                 val name = server.addBootFile(uri)
                 files = server.bootFiles()
                 status = if (name != null) "${tr("Imported")}: $name" else tr("Import failed")
-                if (name != null) bootFile = name
             }
         }
     }
@@ -123,8 +121,16 @@ fun PxeScreen(rootManager: RootManager) {
     )
 
     LaunchedEffect(Unit) {
+        // The menu of the older versions was much longer and had the
+        // installers of Debian and Alpine in it. It is replaced by the short
+        // menu of this version, so an update gives the same menu as a fresh
+        // install.
+        val replaced = script.contains(PxeConfig.OLD_SCRIPT_MARKER)
+        if (replaced) {
+            script = PxeConfig.DEFAULT_SCRIPT
+        }
         running = server.isRunning()
-        status = server.logTail()
+        status = if (replaced) tr("Menu updated") else server.logTail()
     }
 
     // Keep the display on while the server runs. With the screen dark the
@@ -219,37 +225,14 @@ fun PxeScreen(rootManager: RootManager) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (running) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = tr(if (running) "PXE running" else "PXE stopped"),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (status.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = status.take(160),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
+        StatusLine(
+            active = running,
+            label = tr(if (running) "PXE running" else "PXE stopped"),
+            detail = status.take(160).ifBlank { null }
+        ) {
             TextButton(onClick = {
                 scope.launch {
                     logText = withContext(Dispatchers.IO) { server.diagnostics() }
@@ -308,11 +291,6 @@ fun PxeScreen(rootManager: RootManager) {
                 modifier = Modifier.weight(1f)
             )
         }
-        Text(
-            text = tr("The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big) or PXE-E3A (TFTP too many packets), the boot file does not fit into the option ROM: boot the iPXE loader and let the script fetch the image over HTTP."),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -334,20 +312,32 @@ fun PxeScreen(rootManager: RootManager) {
                 textStyle = MaterialTheme.typography.bodySmall
             )
         }
-        Text(
-            text = tr("Leave blank to pick by client architecture"),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("iPXE boot script"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { script = PxeConfig.DEFAULT_SCRIPT }) {
+            TextButton(onClick = {
+                script = if (menuChinese) PxeConfig.DEFAULT_SCRIPT_ZH else PxeConfig.DEFAULT_SCRIPT
+            }) {
                 Text(tr("Restore default script"), style = MaterialTheme.typography.labelSmall)
             }
             TextButton(onClick = { scriptDraft = script; scriptDialog = true }) {
                 Text(tr("Edit script"), style = MaterialTheme.typography.labelSmall)
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Menu language"), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            FilterChip(
+                selected = !menuChinese,
+                onClick = { script = PxeConfig.DEFAULT_SCRIPT },
+                label = { Text("English", style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = menuChinese,
+                onClick = { script = PxeConfig.DEFAULT_SCRIPT_ZH },
+                label = { Text("中文", style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.weight(1f)
+            )
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -381,11 +371,9 @@ fun PxeScreen(rootManager: RootManager) {
                         maxLines = 1
                     )
                     Text(
-                        "${tr(if (f.builtIn) "Built-in" else "Custom")} · ${f.sizeLabel}" +
-                            if (f.tooBigForRom) " · ${tr("Too big for an option ROM")}" else "",
+                        "${tr(if (f.builtIn) "Built-in" else "Custom")} · ${f.sizeLabel}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (f.tooBigForRom) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (!f.builtIn) {
                         IconButton(
@@ -406,16 +394,6 @@ fun PxeScreen(rootManager: RootManager) {
                 }
             }
         }
-        Text(
-            text = tr("Tap a file to set it as the TFTP boot file"),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = tr("The files are put into the iPXE menu automatically and are booted over HTTP, so a file of any size works."),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(

@@ -168,11 +168,9 @@ private val ZH = mapOf(
     "Full DHCP" to "完整 DHCP",
     "HTTP port" to "HTTP 端口",
     "TFTP boot file" to "TFTP 启动文件",
-    "Leave blank to pick by client architecture" to "可填内置/自定义文件名或 http:// 脚本地址；留空按客户端架构自动选择",
     "iPXE boot script" to "iPXE 启动脚本",
     "Boot files" to "启动文件",
     "Built-in" to "内置",
-    "Tap a file to set it as the TFTP boot file" to "点按设为启动文件；自定义文件由 TFTP 与 HTTP 同时提供",
     "Save config" to "保存配置",
     "Start PXE" to "启动 PXE",
     "Stop PXE" to "停止 PXE",
@@ -204,9 +202,8 @@ private val ZH = mapOf(
     "Screen stays on and Wi-Fi keeps receiving boot broadcasts" to "屏幕常亮，WiFi 持续接收启动广播",
     "Diagnostics" to "诊断",
     "All interfaces" to "全部接口",
-    "The screen stays on while the server runs. If the PC reports PXE-E79 (NBP too big) or PXE-E3A (TFTP too many packets), the boot file does not fit into the option ROM: boot the iPXE loader and let the script fetch the image over HTTP." to "服务运行期间屏幕保持常亮。如果电脑提示 PXE-E79（NBP 太大）或 PXE-E3A（TFTP 包过多），说明引导文件超出 option ROM 容量：请让电脑引导 iPXE 加载器，再由脚本通过 HTTP 拉取镜像。",
-    "Too big for an option ROM" to "超出老 option ROM 容量",
-    "The files are put into the iPXE menu automatically and are booted over HTTP, so a file of any size works." to "添加的文件会自动进入 iPXE 菜单，并通过 HTTP 引导，因此多大的文件都可以。",
+    "Menu language" to "菜单语言",
+    "Menu updated" to "菜单已更新",
     "If the PC does not boot, check the router for AP isolation and try the full DHCP mode." to "如果电脑无法启动，请检查路由器是否开启了 AP/客户端隔离，并尝试「完整 DHCP」模式。"
 )
 

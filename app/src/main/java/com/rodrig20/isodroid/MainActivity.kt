@@ -487,55 +487,24 @@ fun HomeScreen(
                 if (page == 0) {
                     LazyColumn {
             item {
-                val usbColor =
-                    if (isGadgetEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                val smbColor =
-                    if (smbRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Usb,
-                            contentDescription = null,
-                            tint = usbColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "USB ${if (isGadgetEnabled) "已启用" else "未启用"} · 已用 $activeUsbCount 个 LUN",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Lan,
-                            contentDescription = null,
-                            tint = smbColor,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = buildString {
-                                append("SMB ${if (smbRunning) "运行中" else "已停止"} · $activeSmbCount 个共享")
-                                if (smbRunning) {
-                                    append(" · ")
-                                    append(if (smbAddresses.isEmpty()) "无 IP" else smbAddresses.joinToString(", ") {
-                                        "smb://${
-                                            it.substringBefore(
-                                                " ("
-                                            )
-                                        }"
-                                    })
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                // The same line as on the PXE page, so both pages start at
+                // the same height.
+                StatusLine(
+                    active = isGadgetEnabled,
+                    label = "USB",
+                    detail = buildString {
+                        append(if (isGadgetEnabled) "已启用" else "未启用")
+                        append(" · ").append(activeUsbCount).append(" 个 LUN")
+                        append(" · SMB ").append(if (smbRunning) "运行中" else "已停止")
+                        if (smbRunning) {
+                            append(" ").append(activeSmbCount).append(" 个共享")
+                            if (smbAddresses.isNotEmpty()) {
+                                append(" · ").append(smbAddresses.first().substringBefore(" ("))
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
             item { SectionHeader(tr("Disk images"), topPadding = 8.dp) }
             if (itemList.isEmpty()) {
