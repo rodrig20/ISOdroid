@@ -2,7 +2,7 @@ use crate::net::{bind_udp, parse_ipv4};
 use crate::Job;
 use std::collections::HashMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -145,7 +145,11 @@ fn query_loop(socket: UdpSocket, job: Job) {
         eprintln!("dhcp: directed query ({len} bytes) from {peer}");
         if let Some(reply) = build_reply(&buffer[..len], &job, true, &mut leases) {
             // The PXE client waits for the answer on port 4011.
-            let _ = socket.send_to(&reply, SocketAddrV4::new(peer.ip(), QUERY_PORT));
+            let client = match peer.ip() {
+                IpAddr::V4(addr) => SocketAddrV4::new(addr, QUERY_PORT),
+                IpAddr::V6(_) => continue,
+            };
+            let _ = socket.send_to(&reply, client);
         }
     }
 }
