@@ -268,11 +268,86 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         // placeholder with the address the daemon is actually bound to.
         val ip = address(cfg.iface)?.ip ?: "127.0.0.1"
         val baseUrl = "http://$ip:${cfg.httpPort}"
-        val script = cfg.script.ifBlank { PxeConfig.DEFAULT_SCRIPT }
-            .replace(PxeConfig.SERVER_PLACEHOLDER, baseUrl)
+        val script = buildScript(cfg, baseUrl)
         File(www, "autoexec.ipxe").writeText(script)
         File(www, "boot.ipxe").writeText(script)
         return www
+    }
+
+    /**
+     * The files the phone serves over HTTP. They go into the iPXE menu
+     * automatically: a file that is added or replaced on the phone shows up
+     * as a new entry, nobody has to write a menu by hand.
+     */
+    private fun httpEntries(cfg: PxeConfig): List<BootFile> {
+        val entries = bootFiles().filter { !it.builtIn }.toMutableList()
+        if (cfg.imagePath.isNotBlank()) {
+            val name = safeName(cfg.imageName.ifBlank { File(cfg.imagePath).name })
+            if (entries.none { it.name == name }) {
+                val size = runCatching { File(cfg.imagePath).length() }.getOrDefault(0L)
+                entries.add(0, BootFile(name, size, false))
+            }
+        }
+        return entries
+    }
+
+    /**
+     * Builds the iPXE script: the script of the user with the entries for
+     * the files on the phone filled in.
+     *
+     * The files are booted with sanboot, so the BIOS reads the disk over the
+     * network. Their size does not matter and they do not have to fit into
+     * the memory of the option ROM.
+     */
+    private fun buildScript(cfg: PxeConfig, baseUrl: String): String {
+        val raw = cfg.script.ifBlank { PxeConfig.DEFAULT_SCRIPT }
+            .replace(PxeConfig.SERVER_PLACEHOLDER, baseUrl)
+        val entries = httpEntries(cfg)
+        if (entries.isEmpty()) {
+            return raw
+                .replace(PxeConfig.AUTO_FILES_MARKER, "")
+                .replace(PxeConfig.AUTO_HANDLERS_MARKER, "")
+        }
+        val items = StringBuilder()
+        val handlers = StringBuilder()
+        entries.forEachIndexed { index, entry ->
+            val value = "file$index"
+            items.append("item ").append(value).append("        ").append(entry.name)
+                .append(" (").append(entry.sizeLabel).append(")").append("\n")
+            handlers.append(":").append(value).append("\n")
+            handlers.append("echo Booting ").append(entry.name).append(" from the phone...").append("\n")
+            // An ISO carries its own boot entry, a raw image is booted as a
+            // hard disk.
+            val sanboot = if (entry.name.endsWith(".iso", ignoreCase = true)) {
+                "sanboot"
+            } else {
+                "sanboot --drive 0x80"
+            }
+            handlers.append(sanboot).append(" \${base-url}/").append(entry.name)
+                .append(" || chain \${base-url}/").append(entry.name)
+                .append(" || goto ").append(value).append("_failed").append("\n")
+            handlers.append(":").append(value).append("_failed").append("\n")
+            handlers.append("echo Booting ").append(entry.name).append(" failed.").append("\n")
+            handlers.append("sleep 5").append("\n")
+            handlers.append("shell").append("\n")
+        }
+        if (raw.contains(PxeConfig.AUTO_FILES_MARKER)) {
+            return raw
+                .replace(PxeConfig.AUTO_FILES_MARKER, items.toString().trimEnd())
+                .replace(PxeConfig.AUTO_HANDLERS_MARKER, handlers.toString().trimEnd())
+        }
+        // A script that was written before the markers existed: the entries
+        // go into the first menu, the boot commands to the end.
+        val lines = raw.lines()
+        val choose = lines.indexOfFirst { it.trimStart().startsWith("choose ") }
+        val newLines = if (choose >= 0) {
+            lines.subList(0, choose) + items.toString().trimEnd().lines() + lines.subList(choose, lines.size)
+        } else {
+            listOf("menu Files on the phone") + items.toString().trimEnd().lines() +
+                listOf("choose --default file0 selected || goto isodroid_continue", ":isodroid_continue") +
+                lines
+        }
+        return newLines.joinToString("\n") + "\n" + handlers
     }
 
     private fun buildJob(cfg: PxeConfig, www: File, w: Iface): String = buildString {

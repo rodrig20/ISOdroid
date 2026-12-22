@@ -1,0 +1,60 @@
+name: Build iPXE loaders
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/isodroid-ipxe/**'
+      - '.github/workflows/build-ipxe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq build-essential liblzma-dev mtools syslinux gcc-aarch64-linux-gnu
+
+      - name: Download iPXE
+        run: |
+          wget https://github.com/ipxe/ipxe/archive/v2.0.0.tar.gz -O ipxe.tar.gz
+          tar -xzf ipxe.tar.gz
+
+      - name: Use the embedded script of ISOdroid
+        run: cp "$GITHUB_WORKSPACE/tools/isodroid-ipxe/embed.ipxe" ipxe-2.0.0/src/embed.ipxe
+
+      - name: Build the legacy BIOS loader
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make bin/undionly.kpxe EMBED=embed.ipxe
+          mkdir -p out
+          cp bin/undionly.kpxe out/undionly.kpxe
+          file out/undionly.kpxe
+          sha256sum out/undionly.kpxe
+
+      - name: Build the UEFI x86_64 loader
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe
+          cp bin-x86_64-efi/ipxe.efi out/ipxe-x86_64.efi
+          sha256sum out/ipxe-x86_64.efi
+
+      - name: Build the UEFI arm64 loader
+        working-directory: ipxe-2.0.0/src
+        run: |
+          make CROSS_COMPILE=aarch64-linux-gnu- bin-arm64-efi/ipxe.efi EMBED=embed.ipxe
+          cp bin-arm64-efi/ipxe.efi out/ipxe-arm64.efi
+          sha256sum out/ipxe-arm64.efi
+
+      - name: Upload the loaders
+        uses: actions/upload-artifact@v4
+        with:
+          name: isodroid-ipxe
+          path: out

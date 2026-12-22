@@ -411,6 +411,11 @@ fun PxeScreen(rootManager: RootManager) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text(
+            text = tr("The files are put into the iPXE menu automatically and are booted over HTTP, so a file of any size works."),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(

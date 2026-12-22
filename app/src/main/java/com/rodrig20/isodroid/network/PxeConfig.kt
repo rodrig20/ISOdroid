@@ -21,6 +21,12 @@ data class PxeConfig(
         /** Replaced with http://&lt;phone-ip&gt;:&lt;http-port&gt; when the server starts. */
         const val SERVER_PLACEHOLDER = "__SERVER__"
 
+        /** The app fills the menu entries of the files on the phone in here. */
+        const val AUTO_FILES_MARKER = "# ISOdroid:auto-files"
+
+        /** The app fills the boot commands of the files on the phone in here. */
+        const val AUTO_HANDLERS_MARKER = "# ISOdroid:auto-handlers"
+
         /**
          * Default boot script: the full embedded menu from NetBoot
          * (sky22333/netboot-android, app/src/main/assets/pxe/autoexec.ipxe)
@@ -60,6 +66,7 @@ data class PxeConfig(
             "item public_netbootxyz netboot.xyz Multi-distro Boot Menu",
             "item --gap -- Tools",
             "item --gap -- Files on the phone",
+            "# ISOdroid:auto-files",
             "item custom          Run custom.ipxe (your own script)",
             "item images          Boot an image (images.ipxe)",
             "item wimboot         wimboot + WinPE components",
@@ -165,6 +172,7 @@ data class PxeConfig(
             "# ISOdroid: files served by the phone over HTTP and TFTP.",
             "# Import them in \"Boot files\" on the PXE page before using these entries.",
             "# -------------------------------------------------------------------",
+            "# ISOdroid:auto-handlers",
             ":custom",
             "chain \${base-url}/custom.ipxe || goto failed",
             "",
