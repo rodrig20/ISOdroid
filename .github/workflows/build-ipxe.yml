@@ -27,14 +27,12 @@ jobs:
           wget https://github.com/ipxe/ipxe/archive/v2.0.0.tar.gz -O ipxe.tar.gz
           tar -xzf ipxe.tar.gz
 
-      - name: Turn on HTTPS
-        run: |
-          sed -i 's/#undef DOWNLOAD_PROTO_HTTPS/#define DOWNLOAD_PROTO_HTTPS/g' ipxe-2.0.0/src/config/general.h
-          grep -n 'DOWNLOAD_PROTO_HTTPS' ipxe-2.0.0/src/config/general.h
-
       - name: Use the embedded script of ISOdroid
         run: cp "$GITHUB_WORKSPACE/tools/isodroid-ipxe/embed.ipxe" ipxe-2.0.0/src/embed.ipxe
 
+      # The legacy option ROM has only a small memory for the boot file, so
+      # the BIOS loader stays without HTTPS and stays as small as the loader
+      # of NetBoot.
       - name: Build the legacy BIOS loader
         working-directory: ipxe-2.0.0/src
         run: |
@@ -43,6 +41,12 @@ jobs:
           cp bin/undionly.kpxe "$GITHUB_WORKSPACE/out/undionly.kpxe"
           file "$GITHUB_WORKSPACE/out/undionly.kpxe"
           sha256sum "$GITHUB_WORKSPACE/out/undionly.kpxe"
+
+      # The UEFI loaders have room for it and the menu uses https there.
+      - name: Turn on HTTPS for the UEFI loaders
+        run: |
+          sed -i 's/#undef DOWNLOAD_PROTO_HTTPS/#define DOWNLOAD_PROTO_HTTPS/g' ipxe-2.0.0/src/config/general.h
+          grep -n 'DOWNLOAD_PROTO_HTTPS' ipxe-2.0.0/src/config/general.h
 
       - name: Build the UEFI x86_64 loader
         working-directory: ipxe-2.0.0/src
