@@ -66,9 +66,14 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
     let mut idle_max = Duration::ZERO;
     let mut last_size: u64 = 0;
     let mut last_flush: Option<Instant> = None;
-    // The boot image of an ISO does not change while the connection is
-    // up, it is read once and kept.
-    let mut iso_cache: Option<(String, Option<(Vec<u8>, u32)>)> = None;
+    // What an ISO holds does not change while the connection is up, it
+    // is looked at once and kept.
+    let mut iso_cache: Option<(String, String)> = None;
+    // The last piece of the file that was asked for. The client walks
+    // through a file in many pieces and which pieces it asks for says
+    // what it does with the file.
+    let mut last_range: Option<(u64, u64)> = None;
+    let mut range_notes: u32 = 0;
     let started = Instant::now();
     // One buffer for the whole connection. It was allocated again for
     // every request, that is 64 kilobytes of fresh memory per block of
@@ -156,30 +161,24 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
             }
         };
         let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-        // An ISO has no boot sector of its own: the first sectors of the
-        // file are empty and a BIOS finds nothing to boot from. The boot
-        // image of the El Torito record is copied over that empty start,
-        // that is what turns the ISO into something a BIOS can boot.
-        let patch = if path.to_ascii_lowercase().ends_with(".iso") {
-            let found = match &iso_cache {
-                Some((cached, image)) if cached == path => image.clone(),
+        // An ISO is not a disk image: the first sectors of the file are
+        // empty and the boot image of its El Torito record lives in the
+        // middle of the file. iPXE reads such a file like a cd, so the
+        // file is looked at the same way here and the result goes to the
+        // log. The file itself is served as it is: a BIOS has to find
+        // the parts where they belong.
+        if path.to_ascii_lowercase().ends_with(".iso") {
+            match &iso_cache {
+                Some((cached, _)) if cached == path => {}
                 _ => {
-                    let image = iso_boot_image(&mut file);
-                    match &image {
-                        Some((bytes, start)) => eprintln!(
-                            "http: {path}: the El Torito boot image ({} bytes at lba {start}) is served as the boot sector",
-                            bytes.len()
-                        ),
-                        None => eprintln!("http: {path}: no El Torito boot image in this file"),
-                    }
-                    iso_cache = Some((path.to_string(), image.clone()));
-                    image
+                    let text = iso_report(&mut file).unwrap_or_else(|| {
+                        "no iso 9660 volume descriptor in this file".to_string()
+                    });
+                    eprintln!("http: {path}: {text}");
+                    iso_cache = Some((path.to_string(), text));
                 }
-            };
-            found.map(|(bytes, _start)| bytes)
-        } else {
-            None
-        };
+            }
+        }
         // The BIOS reads the disk in small pieces, that is thousands of
         // requests for one file. Only the first one and then every thousand
         // are written to the log, it would fill the phone otherwise.
@@ -244,6 +243,15 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
         };
         let length = if size == 0 { 0 } else { end - start + 1 };
         last_size = length;
+        // The client takes the file in pieces. Which pieces they are says
+        // how far the client got: an iPXE that boots an ISO reads the
+        // volume descriptor, the boot record, the boot catalog and the
+        // boot image of it, in that order.
+        if last_range != Some((start, end)) && range_notes < 32 {
+            last_range = Some((start, end));
+            range_notes += 1;
+            eprintln!("http: {method} {path} -> bytes {start}-{end} ({length} bytes)");
+        }
         let mut header = String::new();
         if range.is_some() {
             header.push_str("HTTP/1.1 206 Partial Content\r\n");
@@ -272,16 +280,6 @@ fn handle(stream: TcpStream, job: &Job) -> io::Result<()> {
         let mut position = start;
         let mut remaining = length;
         while remaining > 0 {
-            // The boot image replaces the first bytes of the file.
-            if let Some(image) = &patch {
-                if position < image.len() as u64 {
-                    let take = std::cmp::min(image.len() as u64 - position, remaining) as usize;
-                    writer.write_all(&image[position as usize..position as usize + take])?;
-                    position += take as u64;
-                    remaining -= take as u64;
-                    continue;
-                }
-            }
             let want = std::cmp::min(chunk.len() as u64, remaining) as usize;
             let read = file.read(&mut chunk[..want])?;
             if read == 0 {
@@ -347,100 +345,108 @@ const ISO_VOLUME_OFFSET: u64 = 32768;
 /// The size of a sector of an ISO 9660 image.
 const ISO_SECTOR: u64 = 2048;
 
-/// Reads the boot image of an ISO 9660 image.
+/// Reads an ISO 9660 image the way a BIOS does and tells what it finds.
 ///
-/// A plain ISO has no boot sector: the first sectors of the file are
-/// empty and a BIOS finds nothing to boot from, the screen stays
-/// black. The boot image of the El Torito record lives somewhere in
-/// the middle of the file. Copying it over the empty start of the file
-/// turns the ISO into a disk image that a BIOS can boot: the loader
-/// inside it reads the ISO 9660 tree from the same disk afterwards.
+/// iPXE boots an ISO over the network: it reads the boot record of the
+/// image, looks for the El Torito boot catalog in it and loads the boot
+/// image that the catalog points to. The rules of iPXE are strict, so
+/// the file is read here the same way and the result goes to the log.
 ///
 /// Every step that can fail gives None, a file that is not an ISO is
 /// served the way it is.
-fn iso_boot_image(file: &mut File) -> Option<(Vec<u8>, u32)> {
-    // A file that has a boot sector of its own is left alone.
-    if iso_has_boot_sector(file) {
-        return None;
-    }
+fn iso_report(file: &mut File) -> Option<String> {
     // The primary volume descriptor of the image.
     let mut volume = vec![0u8; ISO_SECTOR as usize];
     file.seek(SeekFrom::Start(ISO_VOLUME_OFFSET)).ok()?;
     file.read_exact(&mut volume).ok()?;
-    if &volume[1..6] != b"CD001" {
+    if volume[0] != 1 || &volume[1..6] != b"CD001" {
         return None;
     }
     // The boot record follows it and points to the boot catalog.
     let mut record = vec![0u8; ISO_SECTOR as usize];
     file.seek(SeekFrom::Start(ISO_VOLUME_OFFSET + ISO_SECTOR)).ok()?;
     file.read_exact(&mut record).ok()?;
-    if &record[1..6] != b"CD001" {
+    if record[0] != 0 || &record[1..6] != b"CD001" {
         return None;
     }
-    // The place of the pointer to the catalog is not the same in every
-    // tool that writes one, so the few candidates are tried and the one
-    // that leads to a catalog with a boot entry in it is kept.
-    for offset in 64..80 {
-        let lba = u32::from_le_bytes([
-            record[offset],
-            record[offset + 1],
-            record[offset + 2],
-            record[offset + 3],
-        ]);
-        if lba == 0 || lba > 1_000_000 {
-            continue;
-        }
-        let mut catalog = vec![0u8; ISO_SECTOR as usize];
-        file.seek(SeekFrom::Start(u64::from(lba) * ISO_SECTOR)).ok()?;
-        if file.read_exact(&mut catalog).is_err() {
-            continue;
-        }
-        let entry = match boot_entry(&catalog) {
-            Some(entry) => entry,
-            None => continue,
-        };
-        // The image itself. Its length is counted in blocks of 512
-        // bytes, its place in the file is counted in sectors of 2048.
-        let blocks = u16::from_le_bytes([entry[6], entry[7]]) as usize;
-        let start = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]);
-        let len = std::cmp::min(blocks * 512, 64 * 1024).max(512);
-        let mut image = vec![0u8; len];
-        file.seek(SeekFrom::Start(u64::from(start) * ISO_SECTOR)).ok()?;
-        file.read_exact(&mut image).ok()?;
-        return Some((image, start));
+    let catalog_lba = u32::from_le_bytes([record[71], record[72], record[73], record[74]]);
+    // The catalog: the validation entry first, the boot entry of a BIOS
+    // right behind it.
+    let mut catalog = vec![0u8; ISO_SECTOR as usize];
+    file.seek(SeekFrom::Start(u64::from(catalog_lba) * ISO_SECTOR)).ok()?;
+    file.read_exact(&mut catalog).ok()?;
+    let platform = catalog[1];
+    let signature = u16::from_le_bytes([catalog[30], catalog[31]]);
+    if catalog[32] != 0x88 {
+        return Some(format!(
+            "iso: the boot catalog at lba {catalog_lba} has no boot entry for a bios"
+        ));
     }
-    None
-}
-
-/// Tells whether the file starts with a boot sector of its own.
-///
-/// A disk image has one and a BIOS finds it right away. A plain ISO
-/// does not: the first sectors of the file are empty.
-fn iso_has_boot_sector(file: &mut File) -> bool {
+    let media = catalog[33];
+    let blocks = u16::from_le_bytes([catalog[38], catalog[39]]);
+    let start = u32::from_le_bytes([catalog[40], catalog[41], catalog[42], catalog[43]]);
+    // The boot image itself.
+    let mut image = vec![0u8; (blocks as usize) * 512];
+    file.seek(SeekFrom::Start(u64::from(start) * ISO_SECTOR)).ok()?;
+    file.read_exact(&mut image).ok()?;
+    let chs = uses_chs_reads(&image);
+    // The first sector of a disk image holds the boot sector, a BIOS
+    // looks there before it looks at the El Torito record.
     let mut sector = [0u8; 512];
-    if file.seek(SeekFrom::Start(0)).is_err() {
-        return false;
-    }
-    if file.read_exact(&mut sector).is_err() {
-        return false;
-    }
-    sector[510] == 0x55 && sector[511] == 0xaa
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let read = file.read(&mut sector).unwrap_or(0);
+    let boot_sector = read == 512 && sector[510] == 0x55 && sector[511] == 0xaa;
+    let chs_text = if chs {
+        "the boot image reads sectors with chs, and iPXE has no chs for a cd"
+    } else {
+        "the boot image reads sectors with lba only"
+    };
+    let sector_text = if boot_sector {
+        "the first sector of the file holds a boot sector"
+    } else {
+        "the first sector of the file is empty"
+    };
+    let verdict = if chs && !boot_sector {
+        "iPXE will not boot this iso in bios mode"
+    } else if !boot_sector {
+        "iPXE will use the el torito record of this iso"
+    } else {
+        "iPXE will use the boot sector of this iso"
+    };
+    Some(format!(
+        "iso: boot catalog at lba {catalog_lba} (platform {platform}, signature 0x{signature:04x}), \
+         boot image at lba {start} ({blocks} blocks, media {media}); {chs_text}; {sector_text}; {verdict}"
+    ))
 }
 
-/// Finds the boot entry of an El Torito boot catalog.
+/// Tells whether the code of a boot image reads sectors with chs.
 ///
-/// The first entry of the catalog is the one a BIOS uses, the entries
-/// behind a section header belong to other platforms.
-fn boot_entry(catalog: &[u8]) -> Option<&[u8]> {
-    if catalog.len() >= 48 && catalog[32] == 0x88 {
-        return Some(&catalog[32..48]);
-    }
-    for i in 0..catalog.len().saturating_sub(16) {
-        if catalog[i] == 0x88 && catalog[i + 1] <= 4 {
-            return Some(&catalog[i..i + 16]);
+/// iPXE reads an ISO like a cd: the sectors are 2048 bytes big and the
+/// bios functions for chs are turned off, because a cd has no heads and
+/// no cylinders. A boot image that uses them stops right there, so it is
+/// worth knowing before the client tries.
+fn uses_chs_reads(image: &[u8]) -> bool {
+    for i in 1..image.len().saturating_sub(1) {
+        if image[i] != 0xcd || image[i + 1] != 0x13 {
+            continue;
+        }
+        // The number of the bios function is set before the call.
+        for back in 1..8usize {
+            if back >= i {
+                break;
+            }
+            let at = i - back;
+            // mov ah, 2
+            if image[at] == 0xb4 && image[at + 1] == 0x02 {
+                return true;
+            }
+            // mov ax, 201
+            if image[at] == 0xb8 && image[at + 1] == 0x01 && image[at + 2] == 0x02 {
+                return true;
+            }
         }
     }
-    None
+    false
 }
 
 /// Gives the socket bigger buffers, the client sends its request in pieces.
