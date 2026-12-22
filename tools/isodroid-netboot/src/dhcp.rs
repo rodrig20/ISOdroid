@@ -1,9 +1,10 @@
-use crate::net::bind_udp;
+use crate::net::{bind_udp, parse_ipv4};
 use crate::Job;
 use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::thread;
+use std::time::{Duration, Instant};
 
 const COOKIE: [u8; 4] = [0x63, 0x82, 0x53, 0x63];
 const DISCOVER: u8 = 1;
@@ -13,15 +14,58 @@ const ACK: u8 = 5;
 const INFORM: u8 = 8;
 /// PXE 2.1 directed boot queries arrive on their own port.
 const QUERY_PORT: u16 = 4011;
+/// How long a forwarded request waits for the answer of the DHCP server.
+const RELAY_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Serves the PXE boot options in proxy mode: the phone never hands out an
-/// address, the router keeps that job. Only the boot file options are added,
-/// so a booting PC gets the iPXE loader from this phone.
+/// A client request that was forwarded to the real DHCP server.
+struct Relay {
+    /// Transaction id, so the answer can be matched to the request.
+    xid: u32,
+    /// Hardware address of the client.
+    mac: [u8; 6],
+    /// Server identifier of the real DHCP server (option 54).
+    server_id: [u8; 4],
+    /// Boot file to advertise to the client.
+    boot_file: String,
+    /// The client speaks UEFI HTTP boot.
+    http_boot: bool,
+    /// Client architecture (option 93) and friends, echoed back.
+    arch: Option<Vec<u8>>,
+    net_arch: Option<Vec<u8>>,
+    client_arch: Option<Vec<u8>>,
+    /// The message type of the request that started this relay.
+    message: u8,
+    /// When the request was forwarded.
+    created: Instant,
+    /// Set once the ProxyDHCP fallback offer was sent.
+    fallback: bool,
+}
+
+/// Serves the PXE boot options.
+///
+/// In proxy mode the phone works as a DHCP relay agent: the request of the
+/// client is forwarded to the router with the phone address in "giaddr", so
+/// the router answers the phone and not the client. The phone then adds the
+/// boot file options to that answer and relays it to the client. The address
+/// still comes from the router (no conflict with its pool), while the client
+/// only ever talks to the phone.
+///
+/// In full mode the phone hands out the addresses itself.
 pub fn serve(job: Job) {
     let socket = match bind_udp(&job.iface, job.dhcp_port) {
         Ok(socket) => socket,
         Err(err) => {
             eprintln!("dhcp: bind failed: {err}");
+            return;
+        }
+    };
+    // A second socket forwards the client requests to the router. It is bound
+    // to the advertised interface so the request leaves through the Wi-Fi
+    // link even when the phone has a cellular default route.
+    let upstream = match bind_udp(&job.route_iface, 0) {
+        Ok(socket) => socket,
+        Err(err) => {
+            eprintln!("dhcp: forward socket failed: {err}");
             return;
         }
     };
@@ -31,46 +75,326 @@ pub fn serve(job: Job) {
     }
     // Prove the UDP receive path works without waiting for a PC: one short
     // non-DHCP datagram to our own port, which Linux loops back to local
-    // listeners. If "dhcp: udp ... on 67" never shows up in the log, the
-    // daemon (or the binary) is not the one running.
+    // listeners. It is marked so it cannot be mistaken for a client.
     self_test(&job.iface, job.dhcp_port, &job.ip);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(400)));
     let mut buffer = [0u8; 1500];
     let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
+    let mut pending: HashMap<u32, Relay> = HashMap::new();
     loop {
-        let (len, _) = match socket.recv_from(&mut buffer) {
+        let (len, from) = match socket.recv_from(&mut buffer) {
             Ok(value) => value,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock || err.kind() == io::ErrorKind::TimedOut => {
+                expire_relays(&mut pending, &job, &socket);
+                continue;
+            }
             Err(err) => {
                 eprintln!("dhcp: receive failed: {err}");
                 return;
             }
         };
-        // Log at the UDP layer too, before any DHCP parsing: if this line is
-        // missing the phone never received the broadcast at all.
-        eprintln!("dhcp: udp {len} bytes on {}", job.dhcp_port);
-        if let Some(reply) = build_reply(&buffer[..len], &job, false, &mut leases) {
-            let _ = socket.send_to(&reply, target(&buffer[..len]));
+        if len < 240 {
+            if len < 4 || &buffer[..4] != b"ISOD" {
+                eprintln!("dhcp: ignored short packet ({len} bytes)");
+            }
+            continue;
         }
+        let packet = &buffer[..len];
+        if packet[236..240] != COOKIE {
+            continue;
+        }
+        if packet[0] == 2 {
+            // An answer of the real DHCP server, relayed to the client.
+            handle_server_reply(packet, &mut pending, &job, &socket);
+            continue;
+        }
+        if packet[0] != 1 {
+            continue;
+        }
+        // Ignore our own traffic: the DHCP client of the phone and the copy
+        // of the forwarded request that the broadcast loop hands back.
+        if let Some(phone) = parse_ipv4(&job.ip) {
+            if from.ip() == phone {
+                continue;
+            }
+        }
+        if let Some(mac) = job.mac {
+            if packet[28..34] == mac {
+                continue;
+            }
+        }
+        handle_client_request(packet, &job, &mut pending, &mut leases, &upstream, &socket);
     }
 }
 
+/// PXE 2.1 directed boot queries (port 4011).
 fn query_loop(socket: UdpSocket, job: Job) {
     self_test(&job.iface, QUERY_PORT, &job.ip);
     let mut buffer = [0u8; 1500];
     let mut leases: HashMap<[u8; 6], [u8; 4]> = HashMap::new();
     loop {
-        let (len, _) = match socket.recv_from(&mut buffer) {
+        let (len, peer) = match socket.recv_from(&mut buffer) {
             Ok(value) => value,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         };
-        eprintln!("dhcp: udp {len} bytes on {QUERY_PORT}");
+        if len < 240 {
+            continue;
+        }
+        eprintln!("dhcp: directed query ({len} bytes) from {peer}");
         if let Some(reply) = build_reply(&buffer[..len], &job, true, &mut leases) {
-            let _ = socket.send_to(&reply, target(&buffer[..len]));
+            // The PXE client waits for the answer on port 4011.
+            let _ = socket.send_to(&reply, SocketAddrV4::new(peer.ip(), QUERY_PORT));
         }
     }
 }
 
+/// Handles a request of a booting client.
+fn handle_client_request(
+    packet: &[u8],
+    job: &Job,
+    pending: &mut HashMap<u32, Relay>,
+    leases: &mut HashMap<[u8; 6], [u8; 4]>,
+    upstream: &UdpSocket,
+    socket: &UdpSocket,
+) {
+    let options = parse_options(&packet[240..]);
+    let message = match options.get(&53).and_then(|value| value.first()).copied() {
+        Some(message) => message,
+        None => return,
+    };
+    if message != DISCOVER && message != REQUEST && message != INFORM {
+        return;
+    }
+    let class = options
+        .get(&60)
+        .map(|value| String::from_utf8_lossy(value).to_uppercase())
+        .unwrap_or_default();
+    let is_pxe = class.contains("PXECLIENT") || options.contains_key(&93);
+    let is_http = class.contains("HTTPCLIENT");
+    let full = job.dhcp_mode == "full";
+    if !is_pxe && !is_http && !full {
+        eprintln!("dhcp: ignored non-PXE client (class={class})");
+        return;
+    }
+    let mut mac = [0u8; 6];
+    mac.copy_from_slice(&packet[28..34]);
+    let xid = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+    let boot_file = boot_file(&options, job, is_http);
+    eprintln!(
+        "dhcp: recv {} mac={} arch={:?} class={} boot={}",
+        message_name(message),
+        hex_mac(&mac),
+        options
+            .get(&93)
+            .filter(|value| value.len() >= 2)
+            .map(|value| u16::from_be_bytes([value[0], value[1]])),
+        class,
+        boot_file
+    );
+    if full {
+        // The phone hands out the addresses itself.
+        if let Some(reply) = build_reply(packet, job, false, leases) {
+            let _ = socket.send_to(&reply, target(packet));
+        }
+        return;
+    }
+    // Proxy mode: forward the request to the router and relay its answer.
+    let mut relay = Relay {
+        xid,
+        mac,
+        server_id: [0, 0, 0, 0],
+        boot_file,
+        http_boot: is_http,
+        arch: options.get(&93).cloned(),
+        net_arch: options.get(&94).cloned(),
+        client_arch: options.get(&97).cloned(),
+        message,
+        created: Instant::now(),
+        fallback: false,
+    };
+    forward_request(packet, job, &mut relay, upstream);
+    pending.insert(xid, relay);
+}
+
+/// Forwards a client request to the real DHCP server as a relayed request.
+fn forward_request(packet: &[u8], job: &Job, relay: &mut Relay, upstream: &UdpSocket) {
+    let mut forward = packet.to_vec();
+    // giaddr: the phone acts as a relay agent, so the router answers the
+    // phone on port 67 instead of the client.
+    if let Some(phone) = parse_ipv4(&job.ip) {
+        forward[24..28].copy_from_slice(&phone.octets());
+    }
+    // The client picked the phone as its server, but the real server only
+    // accepts a request that names it, so put its identifier back.
+    let server_id = if relay.server_id != [0, 0, 0, 0] {
+        Some(relay.server_id)
+    } else {
+        job.upstream.map(|ip| ip.octets())
+    };
+    match server_id {
+        Some(id) => set_option(&mut forward, 54, &id),
+        None => remove_option(&mut forward, 54),
+    };
+    let mut sent = false;
+    if let Some(server) = job.upstream {
+        if upstream.send_to(&forward, SocketAddrV4::new(server, 67)).is_ok() {
+            sent = true;
+        }
+    }
+    if !sent {
+        // Without a known server the broadcast reaches the router as well.
+        let _ = upstream.send_to(&forward, SocketAddrV4::new(Ipv4Addr::BROADCAST, 67));
+    }
+    eprintln!(
+        "dhcp: forwarded {} upstream (giaddr={})",
+        message_name(relay.message),
+        dotted(&forward[24..28])
+    );
+}
+
+/// Relays the answer of the real DHCP server to the client, with the boot
+/// file options added.
+fn handle_server_reply(
+    packet: &[u8],
+    pending: &mut HashMap<u32, Relay>,
+    job: &Job,
+    socket: &UdpSocket,
+) {
+    let xid = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+    let options = parse_options(&packet[240..]);
+    let message = match options.get(&53).and_then(|value| value.first()).copied() {
+        Some(message) => message,
+        None => return,
+    };
+    if message != OFFER && message != ACK {
+        return;
+    }
+    let relay = match pending.get_mut(&xid) {
+        Some(relay) => relay,
+        None => return,
+    };
+    if packet[28..34] != relay.mac {
+        return;
+    }
+    if let Some(id) = options.get(&54) {
+        if id.len() == 4 {
+            relay.server_id = [id[0], id[1], id[2], id[3]];
+        }
+    }
+    let reply = build_client_reply(packet, relay, job);
+    eprintln!(
+        "dhcp: relayed {} to the client (router={} boot={})",
+        message_name(message),
+        dotted(&relay.server_id),
+        relay.boot_file
+    );
+    let _ = socket.send_to(&reply, SocketAddrV4::new(Ipv4Addr::BROADCAST, 68));
+}
+
+/// Builds the answer the client gets: the lease of the router plus the boot
+/// file options of the phone.
+fn build_client_reply(server: &[u8], relay: &Relay, job: &Job) -> Vec<u8> {
+    let phone = parse_ipv4(&job.ip).unwrap_or([0, 0, 0, 0]);
+    let mut out = server.to_vec();
+    // The phone is the TFTP server of the boot file.
+    out[20..24].copy_from_slice(&phone);
+    // The client has to see a direct answer, not a relayed one.
+    out[24..28].copy_from_slice(&[0, 0, 0, 0]);
+    // The legacy "file" field of the boot file name.
+    let name = relay.boot_file.as_bytes();
+    let name_len = name.len().min(127);
+    for byte in out[108..236].iter_mut() {
+        *byte = 0;
+    }
+    out[108..108 + name_len].copy_from_slice(&name[..name_len]);
+    let mut options = parse_option_list(&out[240..]);
+    options.retain(|(code, _)| !matches!(*code, 43 | 54 | 60 | 66 | 67 | 93 | 94 | 97));
+    // The phone is the server the client talks to, the router only lends the
+    // address.
+    options.push((54, phone.to_vec()));
+    if !relay.http_boot {
+        options.push((66, phone.to_vec()));
+    }
+    options.push((67, name.to_vec()));
+    options.push((
+        60,
+        if relay.http_boot {
+            b"HTTPClient".to_vec()
+        } else {
+            b"PXEClient".to_vec()
+        },
+    ));
+    if let Some(value) = &relay.arch {
+        options.push((93, value.clone()));
+    }
+    if let Some(value) = &relay.net_arch {
+        options.push((94, value.clone()));
+    }
+    if let Some(value) = &relay.client_arch {
+        options.push((97, value.clone()));
+    }
+    rebuild_options(&mut out, &options);
+    out
+}
+
+/// The ProxyDHCP fallback: a client that supports proxy DHCP merges the boot
+/// file options into the lease the router made. Used when the router did not
+/// answer the forwarded request.
+fn build_proxy_offer(relay: &Relay, job: &Job) -> Vec<u8> {
+    let phone = parse_ipv4(&job.ip).unwrap_or([0, 0, 0, 0]);
+    let mut reply = vec![0u8; 240];
+    reply[0] = 2; // BOOTREPLY
+    reply[4..8].copy_from_slice(&relay.xid.to_be_bytes());
+    reply[20..24].copy_from_slice(&phone); // siaddr
+    reply[28..34].copy_from_slice(&relay.mac);
+    reply[236..240].copy_from_slice(&COOKIE);
+    let name = relay.boot_file.as_bytes();
+    let name_len = name.len().min(127);
+    reply[108..108 + name_len].copy_from_slice(&name[..name_len]);
+    let mut payload: Vec<u8> = Vec::new();
+    push_option(&mut payload, 53, &[OFFER]);
+    push_option(&mut payload, 54, &phone);
+    if !relay.http_boot {
+        push_option(&mut payload, 66, &phone);
+    }
+    push_option(&mut payload, 67, name);
+    push_option(&mut payload, 60, if relay.http_boot { b"HTTPClient" } else { b"PXEClient" });
+    if let Some(value) = &relay.arch {
+        push_option(&mut payload, 93, value);
+    }
+    if let Some(value) = &relay.net_arch {
+        push_option(&mut payload, 94, value);
+    }
+    if let Some(value) = &relay.client_arch {
+        push_option(&mut payload, 97, value);
+    }
+    reply.extend_from_slice(&payload);
+    reply.push(255);
+    reply
+}
+
+/// Sends the ProxyDHCP fallback for requests the router never answered.
+fn expire_relays(pending: &mut HashMap<u32, Relay>, job: &Job, socket: &UdpSocket) {
+    let expired: Vec<u32> = pending
+        .iter()
+        .filter(|(_, relay)| !relay.fallback && relay.created.elapsed() > RELAY_TIMEOUT)
+        .map(|(xid, _)| *xid)
+        .collect();
+    for xid in expired {
+        if let Some(relay) = pending.get_mut(&xid) {
+            relay.fallback = true;
+            let reply = build_proxy_offer(relay, job);
+            eprintln!(
+                "dhcp: the DHCP server did not answer, sending a ProxyDHCP offer"
+            );
+            let _ = socket.send_to(&reply, SocketAddrV4::new(Ipv4Addr::BROADCAST, 68));
+        }
+    }
+}
+
+/// Builds a reply for the full DHCP mode and for the directed PXE queries.
 fn build_reply(
     request: &[u8],
     job: &Job,
@@ -91,75 +415,42 @@ fn build_reply(
     let ciaddr = &request[12..16];
     let configured = ciaddr != [0, 0, 0, 0];
     let full = job.dhcp_mode == "full";
-
-    // Log every packet that reaches us. This is the single most useful line
-    // for diagnosing "the PC does nothing": if it never appears, the phone and
-    // the PC are not in the same L2 broadcast domain (VLAN / AP isolation /
-    // DHCP snooping on a corporate switch).
     let class = options
         .get(&60)
-        .map(|v| String::from_utf8_lossy(v).to_string())
+        .map(|value| String::from_utf8_lossy(value).to_uppercase())
         .unwrap_or_default();
-    let arch = options
-        .get(&93)
-        .filter(|v| v.len() >= 2)
-        .map(|v| u16::from_be_bytes([v[0], v[1]]));
-    eprintln!(
-        "dhcp: recv {} mac={} arch={:?} class={}{}",
-        message_name(message),
-        hex_mac(&request[28..34]),
-        arch,
-        class,
-        if directed { " [4011]" } else { "" }
-    );
-
-    // A renewal belongs to the router that owns the lease.
-    if configured && message != INFORM && !full {
-        eprintln!("dhcp: ignored renewal (ciaddr={})", dotted(ciaddr));
+    let is_pxe = class.contains("PXECLIENT") || options.contains_key(&93);
+    let is_http = class.contains("HTTPCLIENT");
+    if !is_pxe && !is_http && !full && !directed {
+        eprintln!("dhcp: ignored non-PXE client (class={class})");
         return None;
     }
-    // Only PXE / HTTP-boot clients get boot options, everyone else uses the router.
-    let upper = class.to_uppercase();
-    let is_pxe = upper.contains("PXECLIENT") || options.contains_key(&93);
-    // UEFI HTTP Boot (the "UEFI: HTTP IPv4" firmware entry) uses an
-    // "HTTPClient:Arch:..." vendor class and expects an http:// URI, not TFTP.
-    let is_http = upper.contains("HTTPCLIENT");
-    if !is_pxe && !is_http && !full {
-        eprintln!("dhcp: ignored non-PXE client");
-        return None;
-    }
-    // Never answer the phone's own DHCP client.
-    if let Some(mac) = job.mac {
-        if request[28..34] == mac {
-            eprintln!("dhcp: ignored own request");
-            return None;
+    // A PXE 2.1 discovery carries no boot item, but the answer has to hold
+    // one: it is the boot server list the client is looking for.
+    let boot_item = options.get(&43).cloned().or_else(|| {
+        if directed {
+            Some(default_boot_item())
+        } else {
+            None
         }
-    }
-    let boot_item = options.get(&43).cloned();
-    let boot_query = directed || boot_item.is_some();
-    if message == REQUEST && !boot_query && !full {
-        // The real server confirms the lease; the boot options sent with the
-        // offer are what the client boots from.
-        eprintln!("dhcp: ignored plain REQUEST (router owns the lease)");
-        return None;
-    }
+    });
+    let boot_file = boot_file(&options, job, is_http);
     let server = parse_ipv4(&job.ip)?;
-    // Full DHCP: allocate an address in the server's /24 for this MAC.
     let assigned = if full {
         let mut mac = [0u8; 6];
         mac.copy_from_slice(&request[28..34]);
-        let ip = if let Some(existing) = leases.get(&mac) {
-            *existing
-        } else {
-            let candidate = allocate(&server, leases);
-            leases.insert(mac, candidate);
-            candidate
+        let ip = match leases.get(&mac) {
+            Some(ip) => *ip,
+            None => {
+                let candidate = allocate(&server, leases);
+                leases.insert(mac, candidate);
+                candidate
+            }
         };
         Some(ip)
     } else {
         None
     };
-    let boot_file = boot_file(&options, job, is_http);
     let reply_type = if message == DISCOVER { OFFER } else { ACK };
     eprintln!(
         "dhcp: -> {} mode={} boot={}",
@@ -224,6 +515,11 @@ fn build_reply(
     Some(reply)
 }
 
+/// The boot item of a PXE 2.1 discovery: the default boot server list.
+fn default_boot_item() -> Vec<u8> {
+    vec![0, 0]
+}
+
 /// Picks the boot file. A client that already runs iPXE takes the script URL
 /// directly, a UEFI HTTP Boot client needs a full http:// URI, everyone else
 /// gets the iPXE loader for its architecture over TFTP.
@@ -282,11 +578,9 @@ fn allocate(server: &[u8; 4], leases: &HashMap<[u8; 6], [u8; 4]>) -> [u8; 4] {
     [server[0], server[1], server[2], 100]
 }
 
-/// The reply goes to the client when it already has an address, otherwise it
-/// is broadcast: the ARP entry of a booting PC does not exist yet.
 /// Sends one short non-DHCP datagram to our own listening port at startup.
 /// The payload is deliberately too short to parse as DHCP, so the receive
-/// loop logs it and drops it without sending a fake OFFER onto the network.
+/// loop drops it without sending a fake OFFER onto the network.
 fn self_test(iface: &str, port: u16, ip: &str) {
     let probe = match bind_udp(iface, 0) {
         Ok(socket) => socket,
@@ -300,8 +594,11 @@ fn self_test(iface: &str, port: u16, ip: &str) {
     if let Ok(address) = ip.parse::<Ipv4Addr>() {
         let _ = probe.send_to(payload, SocketAddrV4::new(address, port));
     }
+    eprintln!("dhcp: self-test probe sent on port {port}");
 }
 
+/// The reply goes to the client when it already has an address, otherwise it
+/// is broadcast: the ARP entry of a booting PC does not exist yet.
 fn target(request: &[u8]) -> SocketAddrV4 {
     let ciaddr = &request[12..16];
     if ciaddr != [0, 0, 0, 0] {
@@ -334,8 +631,18 @@ fn dotted(raw: &[u8]) -> String {
     raw.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(".")
 }
 
+/// The options of a packet, the last value of a repeated option wins.
 fn parse_options(raw: &[u8]) -> HashMap<u8, Vec<u8>> {
     let mut options: HashMap<u8, Vec<u8>> = HashMap::new();
+    for (code, value) in parse_option_list(raw) {
+        options.insert(code, value);
+    }
+    options
+}
+
+/// The options of a packet in the order they appear.
+fn parse_option_list(raw: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out: Vec<(u8, Vec<u8>)> = Vec::new();
     let mut index = 0;
     while index < raw.len() {
         let code = raw[index];
@@ -354,13 +661,39 @@ fn parse_options(raw: &[u8]) -> HashMap<u8, Vec<u8>> {
         if index + len > raw.len() {
             break;
         }
-        options
-            .entry(code)
-            .or_default()
-            .extend_from_slice(&raw[index..index + len]);
+        out.push((code, raw[index..index + len].to_vec()));
         index += len;
     }
-    options
+    out
+}
+
+/// Rebuilds the option part of a packet, the fixed part stays untouched.
+fn rebuild_options(packet: &mut Vec<u8>, options: &[(u8, Vec<u8>)]) {
+    packet.truncate(240);
+    for (code, value) in options {
+        if value.is_empty() || value.len() > 255 {
+            continue;
+        }
+        packet.push(*code);
+        packet.push(value.len() as u8);
+        packet.extend_from_slice(value);
+    }
+    packet.push(255);
+}
+
+/// Replaces one option of a packet.
+fn set_option(packet: &mut Vec<u8>, code: u8, value: &[u8]) {
+    let mut options = parse_option_list(&packet[240..]);
+    options.retain(|(existing, _)| *existing != code);
+    options.push((code, value.to_vec()));
+    rebuild_options(packet, &options);
+}
+
+/// Drops one option of a packet.
+fn remove_option(packet: &mut Vec<u8>, code: u8) {
+    let mut options = parse_option_list(&packet[240..]);
+    options.retain(|(existing, _)| *existing != code);
+    rebuild_options(packet, &options);
 }
 
 fn push_option(packet: &mut Vec<u8>, code: u8, value: &[u8]) {
@@ -370,16 +703,4 @@ fn push_option(packet: &mut Vec<u8>, code: u8, value: &[u8]) {
     packet.push(code);
     packet.push(value.len() as u8);
     packet.extend_from_slice(value);
-}
-
-fn parse_ipv4(text: &str) -> Option<[u8; 4]> {
-    let mut out = [0u8; 4];
-    let parts: Vec<&str> = text.trim().split('.').collect();
-    if parts.len() != 4 {
-        return None;
-    }
-    for (index, part) in parts.iter().enumerate() {
-        out[index] = part.parse::<u8>().ok()?;
-    }
-    Some(out)
 }

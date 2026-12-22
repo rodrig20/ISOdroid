@@ -57,11 +57,21 @@ class PxeKeepAliveService : Service() {
     private fun acquireLocks() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            // SCREEN_DIM_WAKE_LOCK: keep the screen on (it may dim) so Wi-Fi
-            // never enters its suspend packet-filter state.
+            // PARTIAL_WAKE_LOCK keeps the CPU alive while the daemon runs.
+            //
+            // The old code used SCREEN_DIM_WAKE_LOCK, which is the wrong lock:
+            // a screen wake lock is only honoured while the app is visible, and
+            // a foreground service no longer keeps the display on. That is why
+            // the notification showed up but the screen still went dark - and
+            // with the display dark the Wi-Fi firmware filters broadcast frames,
+            // so the DHCP DISCOVER of a booting PC never reached us.
+            //
+            // The display itself is kept on by FLAG_KEEP_SCREEN_ON on the
+            // activity window (PxeScreen) and by the root side setting
+            // "screen_off_timeout" that netboot_pxe_start.sh raises.
             wakeLock = pm?.newWakeLock(
-                PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "isodroid:pxe-screen"
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "isodroid:pxe-cpu"
             )?.also {
                 it.setReferenceCounted(false)
                 if (!it.isHeld) it.acquire(12 * 60 * 60 * 1000L)

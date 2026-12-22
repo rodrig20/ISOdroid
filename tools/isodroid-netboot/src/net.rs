@@ -64,6 +64,19 @@ fn set_option(fd: i32, level: i32, name: i32, value: &[u8]) -> io::Result<()> {
 /// Resolves a request path inside [root]. Rejects traversal, absolute paths
 /// and NUL bytes; symlinks inside the served folder are allowed on purpose
 /// (the image is linked in from app storage).
+/// Parses an IPv4 address in dotted notation.
+pub fn parse_ipv4(text: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let parts: Vec<&str> = text.trim().split('.').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    for (index, part) in parts.iter().enumerate() {
+        out[index] = part.parse::<u8>().ok()?;
+    }
+    Some(out)
+}
+
 pub fn resolve(root: &str, request: &str) -> Option<std::path::PathBuf> {
     let decoded = percent_decode(request);
     let trimmed = decoded.trim_start_matches('/');

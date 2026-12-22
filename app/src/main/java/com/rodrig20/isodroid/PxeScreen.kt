@@ -1,8 +1,10 @@
 package com.rodrig20.isodroid
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +120,20 @@ fun PxeScreen(rootManager: RootManager) {
     LaunchedEffect(Unit) {
         running = server.isRunning()
         status = server.logTail()
+    }
+
+    // Keep the display on while the server runs. With the screen dark the
+    // Wi-Fi firmware filters broadcast frames, and the DHCP DISCOVER of a
+    // booting PC is exactly such a broadcast - the daemon would then sit
+    // in "Ready ..." forever without ever seeing a client.
+    DisposableEffect(running) {
+        val activity = context as? Activity
+        if (running) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -270,6 +287,11 @@ fun PxeScreen(rootManager: RootManager) {
                 modifier = Modifier.weight(1f)
             )
         }
+        Text(
+            text = tr("The screen stays on while the server runs, otherwise the Wi-Fi filters the boot broadcasts."),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(

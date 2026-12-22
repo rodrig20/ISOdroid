@@ -76,11 +76,42 @@ fi
 
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\"'\"'/g")"; }
 
+# Tools live in /system/bin, the app shell PATH may not have them.
+GETPROP=getprop; [ -x /system/bin/getprop ] && GETPROP=/system/bin/getprop
+SETTINGS=settings; [ -x /system/bin/settings ] && SETTINGS=/system/bin/settings
+IPCMD=ip; [ -x /system/bin/ip ] && IPCMD=/system/bin/ip
+
 # Android hides the MAC address from apps, so read it from sysfs as root.
+# MAC_IFACE is the interface the phone advertises, it may differ from the
+# interface the sockets are bound to ("all interfaces" mode).
 IFACE_NAME="${IFACE-}"
+MAC_IFACE_NAME="${MAC_IFACE:-$IFACE_NAME}"
 MAC_ADDR="${MAC-}"
-if [ -n "$IFACE_NAME" ] && [ -z "$MAC_ADDR" ] && [ -r "/sys/class/net/$IFACE_NAME/address" ]; then
-    MAC_ADDR=$(cat "/sys/class/net/$IFACE_NAME/address" 2>/dev/null | tr -d '\r\n')
+if [ -z "$MAC_ADDR" ] && [ -n "$MAC_IFACE_NAME" ] && [ -r "/sys/class/net/$MAC_IFACE_NAME/address" ]; then
+    MAC_ADDR=$(cat "/sys/class/net/$MAC_IFACE_NAME/address" 2>/dev/null | tr -d '\r\n')
+fi
+
+# The phone relays to the router's DHCP server: the addresses still come
+# from the router, the phone only adds the boot file options to the lease.
+# The server that handed out our own lease is the one to talk to.
+UPSTREAM=""
+for PROP_IF in "$MAC_IFACE_NAME" "$IFACE_NAME"; do
+    [ -n "$PROP_IF" ] || continue
+    UPSTREAM=$($GETPROP "dhcp.$PROP_IF.server" 2>/dev/null | tr -d '\r\n')
+    [ -n "$UPSTREAM" ] && break
+done
+if [ -z "$UPSTREAM" ]; then
+    # Fall back to the default gateway: on a home router it is the DHCP
+    # server as well.
+    UPSTREAM=$($IPCMD route show default 2>/dev/null | head -n 1 | cut -d' ' -f3 | tr -d '\r\n')
+fi
+
+# Keep the display on: with the screen dark the Wi-Fi chip filters broadcast
+# frames and the DHCP DISCOVER of a booting PC never reaches us.
+OLD_TIMEOUT=$($SETTINGS get system screen_off_timeout 2>/dev/null | tr -d '\r\n')
+if [ -n "$OLD_TIMEOUT" ] && [ "$OLD_TIMEOUT" != "null" ]; then
+    echo "$OLD_TIMEOUT" > "$BASE/screen_timeout"
+    $SETTINGS put system screen_off_timeout 2147483647 >/dev/null 2>&1
 fi
 
 umask 077
@@ -92,6 +123,8 @@ umask 077
     echo "WWW_DIR=$(sq "$WWW")"
     echo "DHCP_MODE=$(sq "${DHCP_MODE:-proxy}")"
     echo "BOOT_FILE=$(sq "${BOOT_FILE:-}")"
+    echo "UPSTREAM=$(sq "$UPSTREAM")"
+    echo "ROUTE_IFACE=$(sq "${ROUTE_IFACE:-$MAC_IFACE_NAME}")"
 } > "$CONF"
 
 : > "$LOG"

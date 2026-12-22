@@ -18,6 +18,7 @@ mod tftp;
 
 use std::collections::HashMap;
 use std::fs;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::thread;
 
@@ -38,16 +39,18 @@ fn main() {
     // One line with every binding detail, so the log shows which interface
     // the daemon actually listens on even before any PC sends a packet.
     println!(
-        "Ready {} {} | iface={} dhcp={} proxy={} tftp={} http={} mode={} boot={}",
+        "Ready {} {} | iface={} route={} dhcp={} proxy={} tftp={} http={} mode={} boot={} upstream={}",
         job.ip,
         job.http_port,
         if job.iface.is_empty() { "all" } else { job.iface.as_str() },
+        if job.route_iface.is_empty() { "auto" } else { job.route_iface.as_str() },
         job.dhcp_port,
         4011,
         job.tftp_port,
         job.http_port,
         job.dhcp_mode,
         if job.boot_file.is_empty() { "auto" } else { job.boot_file.as_str() },
+        job.upstream.map(|ip| ip.to_string()).unwrap_or_else(|| "broadcast".to_string()),
     );
 
     let mut workers = Vec::new();
@@ -79,6 +82,10 @@ struct Job {
     www_dir: String,
     dhcp_mode: String,
     boot_file: String,
+    /// The DHCP server of the router, the phone relays the requests to it.
+    upstream: Option<Ipv4Addr>,
+    /// The interface the relayed requests have to leave through.
+    route_iface: String,
 }
 
 /// Reads the job file. Values are plain KEY=VALUE lines with optional single
@@ -128,6 +135,11 @@ fn load_job(path: &str) -> Result<Job, String> {
         www_dir,
         dhcp_mode: values.get("DHCP_MODE").cloned().unwrap_or_else(|| "proxy".to_string()),
         boot_file: values.get("BOOT_FILE").cloned().unwrap_or_default(),
+        upstream: values
+            .get("UPSTREAM")
+            .and_then(|value| crate::net::parse_ipv4(value))
+            .map(Ipv4Addr::from),
+        route_iface: values.get("ROUTE_IFACE").cloned().unwrap_or_default(),
     })
 }
 

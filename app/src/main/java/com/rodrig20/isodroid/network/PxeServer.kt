@@ -204,6 +204,7 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         val cmd =
             "O=\"=== interfaces === \"\$(ip -4 addr 2>/dev/null | tr '\\n' '|'); " +
                 "O=\"\$O === routes === \"\$(ip route 2>/dev/null | tr '\\n' '|'); " +
+                "O=\"\$O === server.conf === \"\$(cat $BASE/server.conf 2>/dev/null | tr '\\n' '|'); " +
                 "O=\"\$O === udp listeners === \"\$(head -25 /proc/net/udp 2>/dev/null | tr '\\n' '|'); " +
                 "O=\"\$O === log === \"\$(tail -n 50 $BASE/netboot.log 2>/dev/null | tr '\\n' '|'); " +
                 "echo \"\$O\" | cut -c1-6000"
@@ -261,8 +262,14 @@ class PxeServer(context: Context, private val rootManager: RootManager) {
         appendLine("IMAGE_NAME=${shellQuote(if (cfg.imagePath.isBlank()) "" else safeName(cfg.imageName.ifBlank { File(cfg.imagePath).name }))}")
         // Empty IFACE means "listen on every interface" (no SO_BINDTODEVICE).
         // The advertised IP still comes from the preferred (Wi-Fi) interface.
+        // MAC_IFACE and ROUTE_IFACE always name that interface: the MAC is
+        // read from sysfs (Android hides it from apps) and the relayed DHCP
+        // requests have to leave through the Wi-Fi link, not through the
+        // cellular one.
         appendLine("IFACE=${shellQuote(if (cfg.iface.isBlank()) "" else w.name)}")
-        appendLine("MAC=${shellQuote(if (cfg.iface.isBlank()) "" else w.mac)}")
+        appendLine("MAC_IFACE=${shellQuote(w.name)}")
+        appendLine("ROUTE_IFACE=${shellQuote(w.name)}")
+        appendLine("MAC=${shellQuote(w.mac)}")
         appendLine("IP=${shellQuote(w.ip)}")
         appendLine("HTTP_PORT=${cfg.httpPort}")
         appendLine("DHCP_MODE=${shellQuote(cfg.mode)}")
