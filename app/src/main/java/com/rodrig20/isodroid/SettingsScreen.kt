@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rodrig20.isodroid.data.SettingsRepository
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -141,9 +142,9 @@ fun SettingsScreen(
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(content.toByteArray())
                 } ?: throw IllegalStateException("Could not open destination")
-                snackbarHostState.showSnackbar("Log saved")
+                snackbarHostState.showSnackbar(tr("Log saved"))
             } catch (e: Exception) {
-                snackbarHostState.showSnackbar("Error: Could not save log")
+                snackbarHostState.showSnackbar(tr("Error: Could not save log"))
             } finally {
                 isSavingLog = false
             }
@@ -160,7 +161,7 @@ fun SettingsScreen(
         usbIdentity.manufacturer,
         usbIdentity.product,
         usbIdentity.serial
-    ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Android defaults" }
+    ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { tr("Android defaults") }
 
     // System back button/gesture returns to the home screen.
     BackHandler {
@@ -171,10 +172,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Medium) },
+                title = { Text(tr("Settings"), fontWeight = FontWeight.Medium) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.Default.ArrowBack, contentDescription = tr("Back"))
                     }
                 },
             )
@@ -187,15 +188,15 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
         ) {
-            SectionHeader("USB")
+            SectionHeader(tr("USB"))
             PreferenceRow(
                 icon = Icons.Default.Storage,
-                title = "LUN limit",
-                summary = if (isAppEnabled) "Disable the USB gadget to change ($maxDevices)"
+                title = tr("LUN limit"),
+                summary = if (isAppEnabled) "请先停用 USB gadget 再修改（$maxDevices）"
                 else {
                     val beyondHosts = maxDevices > 8
-                    "$maxDevices device${if (maxDevices != 1) "s" else ""}" +
-                        if (beyondHosts) " · some hosts show max 8" else ""
+                    "$maxDevices 个设备" +
+                        if (beyondHosts) " · 部分主机最多显示 8 个" else ""
                 },
                 enabled = !isAppEnabled,
                 onClick = {
@@ -206,8 +207,8 @@ fun SettingsScreen(
             Divider()
             PreferenceRow(
                 icon = Icons.Default.Usb,
-                title = "USB identity",
-                summary = if (isAppEnabled) "Disable the USB gadget to change ($usbIdentitySummary)"
+                title = tr("USB identity"),
+                summary = if (isAppEnabled) "请先停用 USB gadget 再修改（$usbIdentitySummary）"
                 else usbIdentitySummary,
                 enabled = !isAppEnabled,
                 onClick = {
@@ -219,7 +220,7 @@ fun SettingsScreen(
             )
             Divider()
             PreferenceRow(
-                title = "Disk image format",
+                title = tr("Disk image format"),
                 summary = SettingsRepository.diskFormatLabel(diskFormat),
                 onClick = {
                     dialogFormat = diskFormat
@@ -229,11 +230,11 @@ fun SettingsScreen(
             Divider()
             PreferenceRow(
                 icon = Icons.Default.BatteryChargingFull,
-                title = "Allow charging",
-                summary = if (isChargingBusy) "Applying change..."
-                else if (!isChargingSupported) "Not supported by this kernel"
-                else if (!isChargingSuspended) "Charging is enabled"
-                else "Charging is suspended",
+                title = tr("Allow charging"),
+                summary = if (isChargingBusy) tr("Applying change...")
+                else if (!isChargingSupported) tr("Not supported by this kernel")
+                else if (!isChargingSuspended) tr("Charging is enabled")
+                else tr("Charging is suspended"),
                 enabled = rootManager.isRooted && isChargingSupported && !isChargingBusy,
                 trailing = {
                     Switch(
@@ -263,10 +264,10 @@ fun SettingsScreen(
 
             com.rodrig20.isodroid.network.SmbSettingsSection(rootManager, snackbarHostState)
             Divider()
-            SectionHeader("Debug")
+            SectionHeader(tr("Debug"))
             PreferenceRow(
-                title = "Save debug log",
-                summary = "Saves one .txt: debug report (device/kernel/gadget/SMB) + full execution log",
+                title = tr("Save debug log"),
+                summary = tr("Saves one .txt: debug report (device/kernel/gadget/SMB) + full execution log"),
                 enabled = !isSavingLog,
                 onClick = {
                     if (isSavingLog) return@PreferenceRow
@@ -280,7 +281,7 @@ fun SettingsScreen(
                         } catch (e: Exception) {
                             pendingSaveLog = null
                             isSavingLog = false
-                            snackbarHostState.showSnackbar("Error: Could not collect log")
+                            snackbarHostState.showSnackbar(tr("Error: Could not collect log"))
                         }
                     }
                 }
@@ -292,18 +293,18 @@ fun SettingsScreen(
             val parsed = dialogText.toIntOrNull()
             AlertDialog(
                 onDismissRequest = { showLunDialog = false },
-                title = { Text("LUN limit") },
+                title = { Text(tr("LUN limit")) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = dialogText,
                             onValueChange = { dialogText = it },
-                            label = { Text("Device Count") },
+                            label = { Text(tr("Device Count")) },
                             supportingText = {
                                 val limit = dialogText.toIntOrNull()
                                 Text(
-                                    if (limit != null && limit > 8) "Some hosts show max 8 per USB device"
-                                    else "Simultaneous virtual USB devices"
+                                    if (limit != null && limit > 8) tr("Some hosts show max 8 per USB device")
+                                    else tr("Simultaneous virtual USB devices")
                                 )
                             },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -326,7 +327,7 @@ fun SettingsScreen(
                                             }
                                         } else {
                                             snackbarHostState.showSnackbar(
-                                                result.ifBlank { "Error: Could not probe LUN limit" }
+                                                result.ifBlank { tr("Error: Could not probe LUN limit") }
                                             )
                                         }
                                     } finally {
@@ -337,7 +338,7 @@ fun SettingsScreen(
                             enabled = rootManager.isRooted && !isProbing,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (isProbing) "Probing..." else "Detect kernel max")
+                            Text(if (isProbing) tr("Probing...") else tr("Detect kernel max"))
                         }
                     }
                 },
@@ -351,10 +352,10 @@ fun SettingsScreen(
                             }
                         },
                         enabled = parsed != null
-                    ) { Text("Set") }
+                    ) { Text(tr("Set")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showLunDialog = false }) { Text("Cancel") }
+                    TextButton(onClick = { showLunDialog = false }) { Text(tr("Cancel")) }
                 }
             )
         }
@@ -363,35 +364,35 @@ fun SettingsScreen(
         if (showIdentityDialog) {
             AlertDialog(
                 onDismissRequest = { showIdentityDialog = false },
-                title = { Text("USB identity") },
+                title = { Text(tr("USB identity")) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = dialogManufacturer,
                             onValueChange = { dialogManufacturer = it },
-                            label = { Text("Manufacturer") },
-                            placeholder = { Text("Android default") },
+                            label = { Text(tr("Manufacturer")) },
+                            placeholder = { Text(tr("Android default")) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
                         OutlinedTextField(
                             value = dialogProduct,
                             onValueChange = { dialogProduct = it },
-                            label = { Text("Product") },
-                            placeholder = { Text("Android default") },
+                            label = { Text(tr("Product")) },
+                            placeholder = { Text(tr("Android default")) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
                         OutlinedTextField(
                             value = dialogSerial,
                             onValueChange = { dialogSerial = it },
-                            label = { Text("Serial number") },
-                            placeholder = { Text("Android default") },
+                            label = { Text(tr("Serial number")) },
+                            placeholder = { Text(tr("Android default")) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
                         Text(
-                            text = "Applies on next enable. A new serial shows up as a new device on the PC.",
+                            text = tr("Applies on next enable. A new serial shows up as a new device on the PC."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -407,10 +408,10 @@ fun SettingsScreen(
                                 dialogSerial
                             )
                         }
-                    }) { Text("Set") }
+                    }) { Text(tr("Set")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showIdentityDialog = false }) { Text("Cancel") }
+                    TextButton(onClick = { showIdentityDialog = false }) { Text(tr("Cancel")) }
                 }
             )
         }
@@ -419,7 +420,7 @@ fun SettingsScreen(
         if (showFormatDialog) {
             AlertDialog(
                 onDismissRequest = { showFormatDialog = false },
-                title = { Text("Disk image format") },
+                title = { Text(tr("Disk image format")) },
                 text = {
                     Column {
                         SettingsRepository.DISK_FORMATS.forEach { format ->
@@ -459,7 +460,7 @@ fun SettingsScreen(
                             }
                         }
                         Text(
-                            text = "Used when creating new disk images.",
+                            text = tr("Used when creating new disk images."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
@@ -471,7 +472,7 @@ fun SettingsScreen(
                         if (fsSupport?.get(dialogFormat)?.isNotEmpty() == true) {
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(
-                                    "${SettingsRepository.diskFormatLabel(dialogFormat)} is not supported by this kernel"
+                                    "当前内核不支持 ${SettingsRepository.diskFormatLabel(dialogFormat)}"
                                 )
                             }
                             return@TextButton
@@ -480,10 +481,10 @@ fun SettingsScreen(
                         coroutineScope.launch {
                             settingsRepository.setDiskFormat(dialogFormat)
                         }
-                    }) { Text("Set") }
+                    }) { Text(tr("Set")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showFormatDialog = false }) { Text("Cancel") }
+                    TextButton(onClick = { showFormatDialog = false }) { Text(tr("Cancel")) }
                 }
             )
         }
@@ -492,11 +493,11 @@ fun SettingsScreen(
         probedMax?.let { max ->
             AlertDialog(
                 onDismissRequest = { probedMax = null },
-                title = { Text("Kernel LUN limit") },
+                title = { Text(tr("Kernel LUN limit")) },
                 text = {
                     Text(
-                        if (max > 8) "This kernel supports up to $max LUNs, but most hosts only show the first 8 without a manual rescan. Apply as the limit?"
-                        else "This kernel supports up to $max LUNs. Apply as the limit?"
+                        if (max > 8) "当前内核最多支持 $max 个 LUN，但多数主机不手动重新扫描只显示前 8 个。应用为上限吗？"
+                        else "当前内核最多支持 $max 个 LUN。应用为上限吗？"
                     )
                 },
                 confirmButton = {
@@ -506,10 +507,10 @@ fun SettingsScreen(
                         coroutineScope.launch {
                             settingsRepository.setMaxDevices(max)
                         }
-                    }) { Text("Apply") }
+                    }) { Text(tr("Apply")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { probedMax = null }) { Text("Cancel") }
+                    TextButton(onClick = { probedMax = null }) { Text(tr("Cancel")) }
                 }
             )
         }
@@ -520,13 +521,13 @@ fun SettingsScreen(
  * Small caps section header, as in system Settings.
  */
 @Composable
-fun SectionHeader(text: String) {
+fun SectionHeader(text: String, topPadding: Dp = 16.dp) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = 4.dp)
     )
 }
 

@@ -32,6 +32,7 @@ internal fun parseResultLine(output: String): String =
 class RootManager(context: Context) {
     private companion object {
         const val SMB_SCRIPT_TIMEOUT_MS = 30_000L
+        const val NETBOOT_SCRIPT_TIMEOUT_MS = 30_000L
     }
 
     private val appContext = context.applicationContext
@@ -292,6 +293,30 @@ class RootManager(context: Context) {
         val result = resultLine(runScriptAsRoot("force_eject_item.sh", listOf(cleanLunId)))
         IsoLog.i("forceEject: lun=$cleanLunId -> $result")
         return result
+    }
+
+    /**
+     * Copies a file into a shared-storage folder as root and returns the new
+     * absolute path, or null when the copy did not complete.
+     *
+     * On Android 11+ the app itself cannot create folders in the root of
+     * shared storage (scoped storage), but root can, so netboot images land
+     * in the same visible folder as the other disk images. The copy goes to
+     * a temp name first, so a failed copy never leaves a truncated image.
+     */
+    suspend fun publishToSharedFolder(source: File, folder: String, fileName: String): String? {
+        if (!isRooted) return null
+        if (!source.exists()) return null
+        val folderQ = shellQuote(folder)
+        val srcQ = shellQuote(source.absolutePath)
+        val dstQ = shellQuote(File(folder, fileName).absolutePath)
+        val tmpQ = shellQuote(File(folder, "$fileName.part").absolutePath)
+        val script = "mkdir -p $folderQ; rm -f $tmpQ; " +
+            "if cp -f $srcQ $tmpQ 2>/dev/null; then mv -f $tmpQ $dstQ; rm -f $srcQ; echo PUBLISHED; " +
+            "else rm -f $tmpQ; echo FAILED; fi"
+        val result = runAsRootForChecking(listOf(script)).trim()
+        val target = File(folder, fileName).absolutePath
+        return if (result == "PUBLISHED") target else null
     }
 
     /**
@@ -705,6 +730,15 @@ class RootManager(context: Context) {
         // SMB failures used to be a bare "Error: ..." with no daemon context.
         if (result.startsWith("Error")) logSmbFailureContext(scriptName)
         return result
+    }
+
+    /**
+     * Runs one of the netboot scripts from assets/scripts as root.
+     * @return The script's trailing status line ("Success", "Error: ...")
+     */
+    suspend fun runNetbootScript(scriptName: String, args: List<String> = emptyList()): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        return resultLine(runScriptAsRoot(scriptName, args, timeoutMs = NETBOOT_SCRIPT_TIMEOUT_MS))
     }
 
     /**

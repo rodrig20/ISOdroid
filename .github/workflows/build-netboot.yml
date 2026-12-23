@@ -1,0 +1,41 @@
+name: Build netboot binaries
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/isodroid-netboot/**'
+      - '.github/workflows/build-netboot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-musl
+            abi: arm64-v8a
+          - target: armv7-unknown-linux-musleabihf
+            abi: armeabi-v7a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cross
+        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+      - name: Build
+        working-directory: tools/isodroid-netboot
+        run: cross build --release --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          mkdir -p out/${{ matrix.abi }}
+          cp tools/isodroid-netboot/target/${{ matrix.target }}/release/isodroid-netboot out/${{ matrix.abi }}/libisodroid_netboot.so
+          file out/${{ matrix.abi }}/libisodroid_netboot.so
+          sha256sum out/${{ matrix.abi }}/libisodroid_netboot.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isodroid-netboot-${{ matrix.abi }}
+          path: out/${{ matrix.abi }}/libisodroid_netboot.so

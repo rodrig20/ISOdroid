@@ -1,5 +1,7 @@
 package com.rodrig20.isodroid.network
 
+import com.rodrig20.isodroid.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,17 +81,17 @@ fun SmbSettingsSection(
     }
 
     val loginSummary = if (config.isGuest) {
-        "Guest access (user \"Guest\"). Windows 10/11 usually refuses it"
+        "访客访问（用户 \"Guest\"）。Windows 10/11 通常会拒绝"
     } else {
-        "User: ${config.username}"
+        "用户：${config.username}"
     }
     val hasWritableShare = config.shares.any { !it.readOnly }
 
-    SectionHeader("Network sharing (SMB)")
+    SectionHeader(tr("Network sharing (SMB)"))
     PreferenceRow(
         icon = Icons.Default.Lock,
-        title = "Login",
-        summary = loginSummary + if (config.isGuest && hasWritableShare) " · anyone on the network can write" else "",
+        title = tr("Login"),
+        summary = loginSummary + if (config.isGuest && hasWritableShare) " · 局域网内任何人可写入" else "",
         onClick = {
             dialogUser = config.username
             dialogPass = config.password
@@ -100,11 +102,11 @@ fun SmbSettingsSection(
 
     PreferenceRow(
         icon = Icons.Default.Lan,
-        title = "Show in Windows Network",
+        title = tr("Show in Windows Network"),
         summary = if (config.discoveryEnabled) {
-            "Announced as \"${config.deviceName}\" (WS-Discovery). Needs network discovery on in Windows"
+            "以 \"${config.deviceName}\" 发布（WS-Discovery）。需在 Windows 中开启网络发现"
         } else {
-            "Off. Connect manually with \\\\<phone-ip>\\<share>"
+            "已关闭。请手动连接 \\\\<phone-ip>\\<share>"
         },
         onClick = { applyDiscovery(!config.discoveryEnabled, config.deviceName) },
         trailing = {
@@ -116,7 +118,7 @@ fun SmbSettingsSection(
     )
     PreferenceRow(
         icon = Icons.Default.Edit,
-        title = "Device name",
+        title = tr("Device name"),
         summary = config.deviceName,
         enabled = config.discoveryEnabled,
         onClick = {
@@ -128,12 +130,12 @@ fun SmbSettingsSection(
     if (showName) {
         AlertDialog(
             onDismissRequest = { showName = false },
-            title = { Text("Device name") },
+            title = { Text(tr("Device name")) },
             text = {
                 OutlinedTextField(
                     value = dialogName,
                     onValueChange = { dialogName = it },
-                    label = { Text("Name in Windows Network") },
+                    label = { Text(tr("Name in Windows Network")) },
                     supportingText = { Text("Letters, digits and \"-\", up to 15 characters") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -143,38 +145,38 @@ fun SmbSettingsSection(
                 TextButton(onClick = {
                     showName = false
                     applyDiscovery(config.discoveryEnabled, dialogName)
-                }) { Text("Save") }
+                }) { Text(tr("Save")) }
             },
-            dismissButton = { TextButton(onClick = { showName = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showName = false }) { Text(tr("Cancel")) } }
         )
     }
 
     if (showLogin) {
         AlertDialog(
             onDismissRequest = { showLogin = false },
-            title = { Text("Login") },
+            title = { Text(tr("Login")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = dialogUser,
                         onValueChange = { dialogUser = it },
-                        label = { Text("Username") },
+                        label = { Text(tr("Username")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = dialogPass,
                         onValueChange = { dialogPass = it },
-                        label = { Text("Password") },
+                        label = { Text(tr("Password")) },
                         supportingText = {
-                            Text("Windows needs a password. Empty = guest, which Windows usually blocks")
+                            Text(tr("Windows needs a password. Empty = guest, which Windows usually blocks"))
                         },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(
                                     imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                    contentDescription = if (showPassword) tr("Hide password") else tr("Show password")
                                 )
                             }
                         },
@@ -198,9 +200,9 @@ fun SmbSettingsSection(
                             )
                         }
                     }
-                }) { Text("Save") }
+                }) { Text(tr("Save")) }
             },
-            dismissButton = { TextButton(onClick = { showLogin = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showLogin = false }) { Text(tr("Cancel")) } }
         )
     }
 }

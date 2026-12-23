@@ -1,5 +1,7 @@
 package com.rodrig20.isodroid.network
 
+import com.rodrig20.isodroid.tr
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -94,7 +96,7 @@ class DiscoveryService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("ISOdroid")
-            .setContentText("Visible in the Windows Network folder while SMB sharing is on")
+            .setContentText(tr("Visible in the Windows Network folder while SMB sharing is on"))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

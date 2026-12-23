@@ -61,6 +61,20 @@ class DiskItemRepository(private val context: Context) {
     }
 
     /**
+     * Moves an item from one position to another. The DataStore keeps the list
+     * order, so this is the user-defined order shown on the home page.
+     */
+    suspend fun moveDiskItem(from: Int, to: Int) {
+        context.diskItemDataStore.updateData { currentItems ->
+            if (from !in currentItems.indices || to !in currentItems.indices || from == to) {
+                currentItems
+            } else {
+                currentItems.toMutableList().apply { add(to, removeAt(from)) }
+            }
+        }
+    }
+
+    /**
      * Removes a disk item from the repository
      * @param diskItem The disk item to remove
      */
