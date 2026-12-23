@@ -14,9 +14,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = System.getenv("VERSION_NAME")
-            ?: project.findProperty("appVersion")?.toString()
-            ?: "unknown"
+        versionName = System.getenv("VERSION_NAME") ?: "unknown"
         manifestPlaceholders["appLabel"] = "ISOdroid"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
